@@ -6,16 +6,105 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 
 import pytest
+from assistant_rh_api.db.content_store import ContentStore
 from assistant_rh_api.db.run_store import ChatRunStore
 from assistant_rh_api.handlers.app import create_app
 from assistant_rh_api.handlers.chat_stream import StreamSettings
 
 from apps.api.tests.auth_fakes import service
-from apps.api.tests.chat_fakes import Runtime
+from apps.api.tests.chat_fakes import Content, Runtime
 from apps.api.tests.db.test_network_failure import proxied_database
 from apps.api.tests.handlers.test_chat_stream import BODY, Exchange, StreamLLM
 
 pytestmark = pytest.mark.anyio
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("citation", ["guide", "current", "historical", "ambiguous"])
+async def test_exact_legifrance_source_is_persisted_and_returned(repository_db, monkeypatch, citation, streaming):
+    article = "LEGIARTI000000000010"
+    old_article = "JORFARTI000000000011"
+    other_article = "LEGIARTI000000000012"
+    code_url = "https://www.legifrance.gouv.fr/loda/article_lc/"
+    old_url = "https://www.legifrance.gouv.fr/jorf/article_jo/" + old_article
+    async with repository_db.transaction() as connection:
+        await connection.execute(
+            """
+            INSERT INTO public.rag_chunks_dgafp (chunk_id, chunk_text, number, cid, url, full_title, status, start_date, end_date)
+            VALUES
+                ('current', 'Texte actuel', '4 bis', 'LEGIARTI000000000001', %s,
+                 'Décret n° 86-83 du 17 janvier 1986', 'VIGUEUR', CURRENT_DATE - 1, NULL),
+                ('old', 'Texte historique', '4 bis', 'LEGIARTI000000000001', %s,
+                 'Décret n° 86-83 du 17 janvier 1986', 'ABROGE', CURRENT_DATE - 7, CURRENT_DATE - 1),
+                ('other', 'Texte d’un autre décret', '4 bis', 'LEGIARTI000000000002', %s,
+                 'Décret n° 2024-678 du 4 juillet 2024', 'VIGUEUR', CURRENT_DATE - 1, NULL),
+                ('future', 'Texte futur', '4 bis', 'LEGIARTI000000000001', %s,
+                 'Décret n° 86-83 du 17 janvier 1986', 'VIGUEUR_DIFF', CURRENT_DATE + 7, NULL)
+            """,
+            (code_url + article, old_url, code_url + other_article, code_url + "LEGIARTI000000000013"),
+        )
+        if citation == "ambiguous":
+            await connection.execute(
+                """
+                INSERT INTO public.rag_chunks_dgafp (chunk_id, chunk_text, number, cid, url, full_title, status)
+                VALUES ('duplicate', 'Texte concurrent', '4 bis', 'LEGIARTI000000000003', %s,
+                        'Décret n° 86-83 du 17 janvier 1986', 'VIGUEUR')
+                """,
+                (code_url + "LEGIARTI000000000014",),
+            )
+
+    catalogue = ContentStore(repository_db)
+    store = ChatRunStore(repository_db)
+
+    async def references(self, numbers, *, identifiers=()):
+        return await catalogue.references(numbers, identifiers=identifiers)
+
+    monkeypatch.setattr(Content, "references", references)
+    runtime = Runtime(runs=store)
+    if citation == "guide":
+        search = runtime.search.search
+
+        async def search_with_citation(request):
+            return tuple(replace(chunk, text="Selon l’article 4 bis du décret n° 2024‑678.") for chunk in await search(request))
+
+        monkeypatch.setattr(runtime.search, "search", search_with_citation)
+
+    question, expected_url, expected_ref = {
+        "guide": ("Quelle est la règle ?", code_url + other_article, "LEGIARTI000000000002"),
+        "current": ("Que prévoit l’article 4 bis du décret n° 86‑83 ?", code_url + article, "LEGIARTI000000000001"),
+        "historical": (f"Que dit la version {old_article} ?", old_url, "LEGIARTI000000000001"),
+        "ambiguous": ("Que prévoit l’article 4 bis du décret n° 86‑83 ?", None, None),
+    }[citation]
+    auth = service()
+    issued = await auth.login("beta", "password", "local")
+    app = create_app(auth_service=auth, chat_service=runtime.service, stream_settings=StreamSettings(ping_seconds=0.01))
+
+    async def check_persistence(message):
+        body = message.get("body", b"")
+        if b'"finish_reason":"stop"' not in body:
+            return
+        payload = json.loads(body.removeprefix(b"data: "))
+        extension = payload["x_assistant_rh"]
+        assert extension["sources"][0]["doc_ref"] == "guide-matte"
+        expected_public = [] if expected_url is None else [(expected_ref, expected_url)]
+        public = [(source["doc_ref"], source["url"]) for source in extension["sources"] if source["access"] == "public"]
+        assert public == expected_public
+        run = await store.get(extension["turn_id"])
+        assert run is not None and run.status == "completed"
+        assert [(source.doc_ref, source.url) for source in run.sources if source.access == "public"] == expected_public
+        committed.append(run.turn_id)
+
+    committed = []
+    body = {**BODY, "stream": streaming, "messages": [{"role": "user", "content": question}]}
+    try:
+        exchange = Exchange(app, issued, body, send_hook=check_persistence)
+        await exchange.finish()
+        assert exchange.messages[0]["status"] == 200 and len(committed) == 1
+        assert (b"[DONE]" in exchange.body) is streaming
+        if expected_url:
+            assert expected_url.encode() in exchange.body
+    finally:
+        await app.state.stream_workers.aclose()
 
 
 @pytest.mark.parametrize("mode", ["success", "disconnect", "rollback"])

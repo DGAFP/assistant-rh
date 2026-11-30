@@ -11,6 +11,16 @@ from typing import Any, Dict, List, Set, cast
 from assistant_rh_api.core.errors import DatabaseConflict, DatabaseFailure, DatabaseUnavailable
 from assistant_rh_api.core.models.context import AggregatedSection, ContextBuildDiagnostics, ContextBuildResult, ContextItem, estimate_tokens
 from assistant_rh_api.core.models.rag_configuration import ContextBuildConfig
+from assistant_rh_api.core.models.retrieval import LegalReference
+from assistant_rh_api.core.pipeline.steps.legal_references import (
+    ArticleCitation,
+    article_id_from_url,
+    cited_articles,
+    normalize_number,
+    number_variants,
+    resolve_article,
+    structured_articles,
+)
 from assistant_rh_api.core.ports.retrieval import ContentStorePort
 
 
@@ -40,7 +50,7 @@ class ContextBuilder:
         self.config = config
         self.content_store = content_store
 
-    async def build(self, sections: Sequence[AggregatedSection], *, ministry: str | None = None) -> ContextBuildResult:
+    async def build(self, sections: Sequence[AggregatedSection], *, ministry: str | None = None, question: str = "") -> ContextBuildResult:
         sections = tuple(sections)
         if not sections:
             return ContextBuildResult((), {}, ContextBuildDiagnostics(token_budget=self.config.get_token_budget()))
@@ -155,8 +165,30 @@ class ContextBuilder:
 
         # Step 4 – resolve legal references from rag_chunks_dgafp and inject
         refs_tokens = 0
-        all_ref_numbers = self._collect_ref_numbers(selected)
-        cid_map = await self._resolve_cids(all_ref_numbers, store_errors) if all_ref_numbers else {}
+        entries = tuple(ref for item in selected for ref in self._reference_entries(item.references_juridiques))
+        all_ref_numbers = tuple(dict.fromkeys(str(ref["number"]) for ref in entries if ref.get("number")))
+        citations = ()
+        if refs_budget > 0:
+            citations = tuple(dict.fromkeys((
+                *(citation for text in (question, *(item.content for item in selected)) for citation in cited_articles(text)),
+                *(citation for entry in entries for citation in structured_articles(entry)),
+            )))
+        numbers = tuple(dict.fromkeys((*all_ref_numbers, *(number for c in citations if c.number for number in number_variants(c.number)))))
+        identifiers = tuple(dict.fromkeys(c.identifier for c in citations if c.identifier))
+        references = await self._load_references(numbers, identifiers, store_errors)
+        by_number: dict[str, list[LegalReference]] = defaultdict(list)
+        for ref in references:
+            by_number[normalize_number(ref.number)].append(ref)
+        resolved = {
+            citation: article
+            for citation in citations
+            if (article := resolve_article(citation, references if citation.identifier else by_number.get(citation.number, ()))) is not None
+        }
+        cid_map = {
+            number: self._reference_metadata(matches[0])
+            for number in dict.fromkeys(str(ref["number"]) for ref in entries if ref.get("number") and not structured_articles(ref))
+            if len(matches := [ref for ref in by_number.get(normalize_number(number), ()) if ref.cid and ref.in_force]) == 1
+        }
 
         # Allocate the legal-refs budget primary-content-first: triangulation
         # items are publisher-diversity fillers and must not consume refs_budget
@@ -167,7 +199,7 @@ class ContextBuilder:
         for index in refs_order:
             item = selected[index]
             if item.references_juridiques and refs_tokens < refs_budget:
-                item = self._enrich_refs_with_cid(item, cid_map)
+                item = self._enrich_refs_with_cid(item, cid_map, resolved)
                 selected[index] = item
                 ref_text = self._format_references(item.references_juridiques)
                 ref_tokens = estimate_tokens(ref_text)
@@ -179,6 +211,42 @@ class ContextBuilder:
                     )
                     tokens_used += ref_tokens
                     refs_tokens += ref_tokens
+
+        # Serve the exact article alongside the guide that cited it.
+        served_cids = {item.metadata.get("cid") for item in selected}
+        served_urls = {item.document_url for item in selected}
+        for ref in dict.fromkeys(resolved.values()):
+            if len(selected) >= max_sections:
+                break
+            ref_tokens = estimate_tokens(ref.text)
+            if (
+                ref.cid in served_cids
+                or ref.url in served_urls
+                or not ref.text.strip()
+                or refs_tokens + ref_tokens > refs_budget
+                or tokens_used + ref_tokens > budget
+            ):
+                continue
+            number = ref.number.strip()
+            heading = f"Article {number}" if number else f"Article {article_id_from_url(ref.url)}"
+            selected.append(
+                ContextItem(
+                    section_id=None,
+                    heading=heading,
+                    content=ref.text,
+                    score=0.0,
+                    publisher="Légifrance",
+                    document_title=f"{heading} - {ref.title}" if ref.title else heading,
+                    document_url=ref.url,
+                    token_estimate=ref_tokens,
+                    metadata={"number": number, "cid": ref.cid, "full_title": ref.title},
+                )
+            )
+            served_cids.add(ref.cid)
+            served_urls.add(ref.url)
+            cid_map.setdefault(number or ref.cid, self._reference_metadata(ref))
+            tokens_used += ref_tokens
+            refs_tokens += ref_tokens
 
         return ContextBuildResult(
             tuple(selected),
@@ -245,35 +313,32 @@ class ContextBuilder:
         )
 
     @staticmethod
-    def _collect_ref_numbers(items: List[ContextItem]) -> List[str]:
-        """Extract all article numbers from references_juridiques across items."""
-        numbers = []
-        for item in items:
-            refs = thaw(item.references_juridiques)
-            if not refs:
-                continue
-            if isinstance(refs, str):
-                try:
-                    refs = json.loads(refs)
-                except (ValueError, json.JSONDecodeError):
-                    continue
-            if isinstance(refs, list):
-                for r in refs:
-                    if isinstance(r, dict) and r.get("number"):
-                        numbers.append(r["number"])
-        return list(dict.fromkeys(numbers))
+    def _reference_entries(value: Any) -> tuple[dict, ...]:
+        refs = thaw(value)
+        if isinstance(refs, str):
+            try:
+                refs = json.loads(refs)
+            except ValueError:
+                return ()
+        return tuple(ref for ref in refs if isinstance(ref, dict)) if isinstance(refs, list) else ((refs,) if isinstance(refs, dict) else ())
 
-    async def _resolve_cids(self, numbers: List[str], errors: list[str]) -> dict[str, dict[str, str]]:
+    async def _load_references(self, numbers: tuple[str, ...], identifiers: tuple[str, ...], errors: list[str]) -> tuple[LegalReference, ...]:
+        if not numbers and not identifiers:
+            return ()
         try:
-            references = await self.content_store.references(tuple(numbers))
+            return await self.content_store.references(numbers, identifiers=identifiers)
         except (DatabaseUnavailable, DatabaseFailure, DatabaseConflict) as exc:
             errors.append(exc.code)
-            return {}
-        # B2 specifies stable port ordering; preserve the legacy last nonempty CID.
-        return {ref.number: {"cid": ref.cid, "url": ref.url, "title": ref.title} for ref in references if ref.cid}
+            return ()
 
     @staticmethod
-    def _enrich_refs_with_cid(item: ContextItem, cid_map: Dict[str, Dict[str, str]]) -> ContextItem:
+    def _reference_metadata(article: LegalReference) -> dict[str, str]:
+        return {"cid": article.cid, "url": article.url, "title": article.title}
+
+    @staticmethod
+    def _enrich_refs_with_cid(
+        item: ContextItem, cid_map: Dict[str, Dict[str, str]], resolved: dict[ArticleCitation, LegalReference],
+    ) -> ContextItem:
         """Add cid/url to references_juridiques entries if found in cid_map."""
         refs = thaw(item.references_juridiques)
         if not refs:
@@ -285,8 +350,19 @@ class ContextBuilder:
                 return item
         if isinstance(refs, list):
             for r in refs:
-                if isinstance(r, dict) and r.get("number") in cid_map:
-                    r.update(cid_map[r["number"]])
+                if not isinstance(r, dict):
+                    continue
+                citations = structured_articles(r)
+                if citations:
+                    articles = {resolved[citation] for citation in citations if citation in resolved}
+                    match = ContextBuilder._reference_metadata(articles.pop()) if len(articles) == 1 else None
+                else:
+                    match = cid_map.get(r.get("number"))
+                if match is None:
+                    continue
+                if any(r.get(key) and r[key] != match[key] for key in ("cid", "url", "title")):
+                    continue
+                r.update({key: value for key, value in match.items() if not r.get(key)})
             return replace(item, references_juridiques=tuple(refs))
         return item
 

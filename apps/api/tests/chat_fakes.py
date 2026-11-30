@@ -130,7 +130,7 @@ class Content:
     async def documents(self, ids, *, ministry=None):
         return ()
 
-    async def references(self, numbers):
+    async def references(self, numbers, *, identifiers=()):
         return ()
 
 

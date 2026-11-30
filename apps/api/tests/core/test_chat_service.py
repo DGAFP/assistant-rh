@@ -6,13 +6,14 @@ from assistant_rh_api.core.errors import ApplicationError, DatabaseFailure, Infe
 from assistant_rh_api.core.models.chat import Cancellation, ChatInput
 from assistant_rh_api.core.models.context import ContextBuildDiagnostics, ContextBuildResult
 from assistant_rh_api.core.models.inference import Attempt
+from assistant_rh_api.core.models.retrieval import LegalReference
 from assistant_rh_api.core.pipeline.steps.context_builder import ContextBuilder
 from assistant_rh_api.core.prompt_policy import NO_ANSWER
 from assistant_rh_api.core.sources import SOURCES_MARKER
 from assistant_rh_api.db.run_store import json_data
 
 from apps.api.tests.auth_fakes import individual_context, service
-from apps.api.tests.chat_fakes import Runtime
+from apps.api.tests.chat_fakes import Content, Runtime
 
 pytestmark = pytest.mark.anyio
 
@@ -43,6 +44,26 @@ async def test_real_pipeline_all_stages_are_persisted_before_return():
     assert runtime.config.calls == 1
     assert {request.source for request in runtime.search.calls} == {"matte", "service_public", "dgafp"}
     assert not any(name.startswith("last_") for name in vars(runtime.pipelines[0]))
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_chat_persists_the_exact_cgfp_article_as_a_public_source(monkeypatch, stream):
+    cid = "LEGIARTI000000000004"
+    url = "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000000000014"
+
+    async def references(self, numbers, *, identifiers):
+        assert numbers[0] == "L332-4" and not identifiers
+        return (LegalReference("L332-4", cid, url, "Code général de la fonction publique", "Texte officiel de l’article."),)
+
+    monkeypatch.setattr(Content, "references", references)
+    runtime = Runtime()
+    request = ChatInput("assistant-rh", "Que prévoit l’article L. 332‑4 du CGFP ?")
+    run, result = await runtime.service.complete(request, await auth(), stream=stream)
+
+    assert result.items[-1].content == "Texte officiel de l’article."
+    assert run.sources[-1].doc_ref == cid and run.sources[-1].access == "public"
+    assert run.sources[-1].url == url and url in run.answer
+    assert runtime.runs.rows[run.turn_id] is run
 
 
 async def test_concurrent_ministries_do_not_share_prompt_source_result_or_traces():
@@ -245,8 +266,8 @@ async def test_empty_final_context_never_calls_generation_without_explicit_rejec
         runtime.search.empty = True
     else:
 
-        async def empty_build(self, sections, *, ministry):
-            assert sections and ministry == "matte"
+        async def empty_build(self, sections, *, ministry, question):
+            assert sections and ministry == "matte" and question == "Question"
             return ContextBuildResult(items=(), resolved_refs={}, diagnostics=ContextBuildDiagnostics())
 
         monkeypatch.setattr(ContextBuilder, "build", empty_build)

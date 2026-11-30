@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 from assistant_rh_api.core.ministry_policy import document_corpora
 from assistant_rh_api.core.models.configuration import ConfigValues
 from assistant_rh_api.core.models.retrieval import Document, LegalReference, RawChunk, Section, Source
+from assistant_rh_api.core.pipeline.steps.legal_references import article_urls
 from assistant_rh_api.core.ports.retrieval import ContentStorePort
 from assistant_rh_api.db.pool import Database
 from assistant_rh_api.db.revisions import freeze_json
@@ -197,18 +198,27 @@ class ContentStore(ContentStorePort):
             for r in rows
         )
 
-    async def references(self, numbers: tuple[str, ...]) -> tuple[LegalReference, ...]:
-        if not numbers:
+    async def references(self, numbers: tuple[str, ...], *, identifiers: tuple[str, ...] = ()) -> tuple[LegalReference, ...]:
+        if not numbers and not identifiers:
             return ()
+        lookup = sql.SQL("number = ANY(%s)")
+        parameters: tuple[list[str], ...] = (list(numbers),)
+        if identifiers:
+            lookup += sql.SQL(" OR cid = ANY(%s) OR url = ANY(%s)")
+            parameters += (list(identifiers), article_urls(identifiers))
         async with self._database.transaction(read_only=True) as connection:
             rows = await (
                 await connection.execute(
-                    """
-                SELECT DISTINCT number, COALESCE(cid, ''), COALESCE(url, ''), COALESCE(full_title, '')
-                FROM public.rag_chunks_dgafp WHERE number = ANY(%s)
-                ORDER BY number, COALESCE(cid, ''), COALESCE(url, ''), COALESCE(full_title, '')
-            """,
-                    (list(numbers),),
+                    sql.SQL("""
+                SELECT COALESCE(number, ''), COALESCE(cid, ''), COALESCE(url, ''), COALESCE(full_title, ''),
+                       COALESCE(string_agg(chunk_text, E'\n\n' ORDER BY length(chunk_id), chunk_id)
+                           FILTER (WHERE right(chunk_id, 4) <> '_r2s'), ''),
+                       COALESCE(start_date <= CURRENT_DATE, true) AND COALESCE(end_date > CURRENT_DATE, true)
+                           AND COALESCE(status LIKE 'VIGUEUR%%' OR status = 'ABROGE_DIFF', true) AS in_force
+                FROM public.rag_chunks_dgafp WHERE {}
+                GROUP BY 1, 2, 3, 4, 6 ORDER BY 1, 2, 3, 4, 6
+            """).format(lookup),
+                    parameters,
                 )
             ).fetchall()
         return tuple(LegalReference(*r) for r in rows)

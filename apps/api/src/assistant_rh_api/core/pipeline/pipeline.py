@@ -69,6 +69,7 @@ class Pipeline:
             query.query_for_retrieval,
             ministry,
             context,
+            question=request.question,
             attempt="initial",
             search_mode=config.search_mode,
             top_k=config.initial_top_k,
@@ -80,6 +81,7 @@ class Pipeline:
                 query.query_for_retrieval,
                 ministry,
                 context,
+                question=request.question,
                 attempt="selector_retry",
                 search_mode=config.selector_retry_search_mode,
                 top_k=config.selector_retry_top_k,
@@ -123,7 +125,7 @@ class Pipeline:
         return PipelineResult(answer=generated.answer, items=built.items)
 
     async def _retrieve_and_build(
-        self, query: str, ministry: str, context: RunContext, *, attempt: str, search_mode: SearchMode, top_k: int
+        self, query: str, ministry: str, context: RunContext, *, question: str, attempt: str, search_mode: SearchMode, top_k: int
     ) -> tuple[ContextBuildResult, bool]:
         retrieved = await context.stage(
             "retriever",
@@ -150,7 +152,7 @@ class Pipeline:
             return ContextBuildResult(items=(), resolved_refs={}, diagnostics=ContextBuildDiagnostics()), True
         built = await context.stage(
             "context-builder",
-            lambda: self._builder.build(selected.sections, ministry=ministry),
+            lambda: self._builder.build(selected.sections, ministry=ministry, question=question),
             project=context_trace,
             measure=context_metrics,
             attempt=attempt,
