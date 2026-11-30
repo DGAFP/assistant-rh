@@ -20,7 +20,9 @@ pytestmark = pytest.mark.anyio
 
 
 @pytest.mark.parametrize("streaming", [False, True])
-@pytest.mark.parametrize("citation", ["guide", "current", "historical", "unindexed_version", "compare", "ambiguous", "dated", "annex"])
+@pytest.mark.parametrize("citation", [
+    "guide", "current", "historical", "unindexed_version", "compare", "compare_current", "ambiguous", "dated", "annex",
+])
 async def test_exact_legifrance_source_is_persisted_and_returned(repository_db, monkeypatch, citation, streaming):
     article = "LEGIARTI000000000010"
     old_article = "JORFARTI000000000011"
@@ -96,6 +98,10 @@ async def test_exact_legifrance_source_is_persisted_and_returned(repository_db, 
         "compare": (
             f"Comparez l’article 4 bis du décret n° 86‑83 dans la version {article} et {old_article}.",
             [(article, code_url + article), (old_article, old_url)],
+        ),
+        "compare_current": (
+            f"Comparez l’article 4 bis du décret n° 86‑83 et la version {old_article}.",
+            [(old_article, old_url), (article, code_url + article)],
         ),
         "ambiguous": ("Que prévoit l’article 4 bis du décret n° 86‑83 ?", []),
         "dated": ("Article 1er de l’arrêté du 27 mai 2011 relatif aux horaires de travail", [(dated_article, code_url + dated_article)]),

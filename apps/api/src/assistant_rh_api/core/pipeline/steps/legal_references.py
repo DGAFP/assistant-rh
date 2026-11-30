@@ -21,10 +21,12 @@ _ANNEX = r",[ \t]*(?=annexes?\b)"
 _TITLE_WORDS = rf"(?:\bn\.(?=\s*\d)|{_ANNEX}|[^\n.,:;!?()])+?"
 _VERSION_LABEL = r"(?:(?:dans[ \t]+(?:la|sa)|en)[ \t]+)?\bversion(?:[ \t]*:[ \t]*|[ \t]+)"
 _VERSION_PREFIX = rf"[ \t]*(?:(?:,[ \t]*)?(?:\([ \t]*)?{_VERSION_LABEL}|\([ \t]*)"
-_VERSION_URL_PREFIX = r"(?:https://(?:www\.)?legifrance\.gouv\.fr(?::443)?/(?:[a-z_]+/)*)?"
-_LINKED_VERSION = re.compile(rf"{_VERSION_PREFIX}{_VERSION_URL_PREFIX}(?P<identifier>{_ARTICLE_ID})", re.I)
+_VERSION_ID_PREFIX = r"`?(?:https://(?:www\.)?legifrance\.gouv\.fr(?::443)?/(?:[a-z_]+/)*)?"
+_LINKED_VERSION = re.compile(rf"{_VERSION_PREFIX}{_VERSION_ID_PREFIX}(?P<identifier>{_ARTICLE_ID})", re.I)
 _TITLE_END = (
-    rf"(?=$|{_LINKED_VERSION.pattern}|(?!{_ANNEX})[\n.,:;!?()]|\s+(?:et\s+(?:l[' ]|les?\s+)?articles?"
+    rf"(?=$|{_LINKED_VERSION.pattern}|(?!{_ANNEX})[\n.,:;!?()]"
+    rf"|[ \t]+(?:et|ou|avec)[ \t]+(?:la[ \t]+)?{_VERSION_LABEL}{_VERSION_ID_PREFIX}{_ARTICLE_ID}"
+    r"|\s+(?:et\s+(?:l[' ]|les?\s+)?articles?"
     r"|prevoi(?:t|ent)|dispos(?:e|ent)|precis(?:e|ent)|fix(?:e|ent)|s'appliqu(?:e|ent))\b)"
 )
 _TEXT_CONNECTOR = r"(?:du|de la|de l'|d')"

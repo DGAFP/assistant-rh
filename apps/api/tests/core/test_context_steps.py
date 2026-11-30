@@ -464,6 +464,7 @@ async def test_request_by_version_preserves_both_versions_of_the_same_article():
 @pytest.mark.parametrize("indexed", [True, False])
 @pytest.mark.parametrize("version_phrase", [
     "dans la version {}",
+    "dans la version `{}`",
     ", version {}",
     "({})",
     "dans sa version https://www.legifrance.gouv.fr/loda/article_lc/{}",
