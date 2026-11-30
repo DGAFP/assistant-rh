@@ -105,3 +105,5 @@ class LegalReference:
     cid: str
     url: str
     title: str
+    text: str = ""
+    in_force: bool = True

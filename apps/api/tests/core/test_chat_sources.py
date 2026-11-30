@@ -1,3 +1,4 @@
+import re
 from dataclasses import replace
 
 import pytest
@@ -57,6 +58,21 @@ def test_legifrance_uses_article_name_and_canonical_source_type(hostname):
     assert source.title == "Article L332-1 - Code général de la fonction publique"
     assert source.doc_ref == "LEGIARTI123"
     assert source.access == "public"
+
+
+def test_legifrance_version_references_remain_distinct_and_accepted_by_conversations():
+    cid = "LEGIARTI000000000034"
+    current_id = "LEGIARTI000000000035"
+    prefix = "https://www.legifrance.gouv.fr/loda/article_lc/"
+    current = item(document_url=prefix + current_id, metadata={"cid": cid})
+    historical = item(document_url=prefix + cid, metadata={"cid": cid, "article_version": cid})
+    reserved = item(metadata={"doc_short_id": f"legifrance-{cid}-1"})
+
+    sources = final_sources((reserved, current, historical))
+
+    assert [source.url for source in sources] == ["", prefix + current_id, prefix + cid]
+    assert len({source.doc_ref for source in sources}) == 3
+    assert all(re.fullmatch(r"[A-Za-z0-9_-]{1,256}", source.doc_ref) for source in sources)
 
 
 @pytest.mark.parametrize("hostname", ["www.service-public.fr", "www.service-public.gouv.fr"])

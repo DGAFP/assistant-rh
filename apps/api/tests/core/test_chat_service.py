@@ -6,13 +6,14 @@ from assistant_rh_api.core.errors import ApplicationError, DatabaseFailure, Infe
 from assistant_rh_api.core.models.chat import Cancellation, ChatInput
 from assistant_rh_api.core.models.context import ContextBuildDiagnostics, ContextBuildResult
 from assistant_rh_api.core.models.inference import Attempt
+from assistant_rh_api.core.models.retrieval import LegalReference
 from assistant_rh_api.core.pipeline.steps.context_builder import ContextBuilder
 from assistant_rh_api.core.prompt_policy import NO_ANSWER
 from assistant_rh_api.core.sources import SOURCES_MARKER
 from assistant_rh_api.db.run_store import json_data
 
 from apps.api.tests.auth_fakes import individual_context, service
-from apps.api.tests.chat_fakes import Runtime
+from apps.api.tests.chat_fakes import Content, Runtime
 
 pytestmark = pytest.mark.anyio
 
@@ -43,6 +44,34 @@ async def test_real_pipeline_all_stages_are_persisted_before_return():
     assert runtime.config.calls == 1
     assert {request.source for request in runtime.search.calls} == {"matte", "service_public", "dgafp"}
     assert not any(name.startswith("last_") for name in vars(runtime.pipelines[0]))
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("retrieval", ["selected", "empty", "rejected"])
+async def test_chat_persists_the_exact_cgfp_article_as_a_public_source(monkeypatch, stream, retrieval):
+    cid = "LEGIARTI000000000004"
+    url = "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000000000014"
+
+    async def find(self, numbers, *, identifiers=()):
+        assert numbers[0] == "L332-4" and not identifiers
+        return (LegalReference("L332-4", cid, url, "Code général de la fonction publique", "Texte officiel de l’article."),)
+
+    monkeypatch.setattr(Content, "find", find)
+    runtime = Runtime()
+    runtime.search.empty = retrieval == "empty"
+    if retrieval == "rejected":
+        runtime.llm.selector_responses = ['{"selected_ids":[],"reason":"Documents hors sujet"}']
+    request = ChatInput("assistant-rh", "Que prévoit l’article L. 332‑4 du CGFP ?")
+    run, result = await runtime.service.complete(request, await auth(), stream=stream)
+
+    assert result.items[-1].content == "Texte officiel de l’article."
+    assert run.sources[-1].doc_ref == url.rsplit("/", 1)[-1] and run.sources[-1].access == "public"
+    assert run.sources[-1].url == url and url in run.answer
+    assert runtime.runs.rows[run.turn_id] is run
+    assert not run.diagnostics["selector_retry_triggered"]
+    if retrieval == "rejected":
+        assert len(run.sources) == 1
+        assert not run.diagnostics["selector_all_rejected"]
 
 
 async def test_concurrent_ministries_do_not_share_prompt_source_result_or_traces():
@@ -223,7 +252,8 @@ async def test_embedding_outage_initial_or_retry_never_becomes_no_answer(monkeyp
     assert not any(request.messages[0].content.startswith("GENERATE") for request in runtime.llm.calls)
 
 
-async def test_retry_empty_candidates_keeps_initial_no_answer():
+@pytest.mark.parametrize("question", ["Question", "Que prévoit l’article L. 332-4 du CGFP ?"])
+async def test_retry_empty_candidates_keeps_initial_no_answer(question):
     runtime = Runtime()
     runtime.llm.selector_responses = ['{"selected_ids":[]}']
 
@@ -232,8 +262,9 @@ async def test_retry_empty_candidates_keeps_initial_no_answer():
             if event.stage == "retriever" and event.attempt_name == "selector_retry" and event.phase == "started":
                 runtime.search.empty = True
 
-    run, _ = await runtime.service.complete(ChatInput("assistant-rh", "Question"), await auth(), sink=Sink())
+    run, _ = await runtime.service.complete(ChatInput("assistant-rh", question), await auth(), sink=Sink())
     assert "pas trouvé" in run.answer and not run.sources and run.diagnostics["selector_all_rejected"]
+    assert run.diagnostics["selector_retry_triggered"]
 
 
 @pytest.mark.parametrize("empty_at", ["retrieval", "context_builder"])
@@ -245,8 +276,8 @@ async def test_empty_final_context_never_calls_generation_without_explicit_rejec
         runtime.search.empty = True
     else:
 
-        async def empty_build(self, sections, *, ministry):
-            assert sections and ministry == "matte"
+        async def empty_build(self, sections, *, ministry, question):
+            assert sections and ministry == "matte" and question == "Question"
             return ContextBuildResult(items=(), resolved_refs={}, diagnostics=ContextBuildDiagnostics())
 
         monkeypatch.setattr(ContextBuilder, "build", empty_build)

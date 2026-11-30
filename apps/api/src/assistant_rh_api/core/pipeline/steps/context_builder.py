@@ -11,7 +11,18 @@ from typing import Any, Dict, List, Set, cast
 from assistant_rh_api.core.errors import DatabaseConflict, DatabaseFailure, DatabaseUnavailable
 from assistant_rh_api.core.models.context import AggregatedSection, ContextBuildDiagnostics, ContextBuildResult, ContextItem, estimate_tokens
 from assistant_rh_api.core.models.rag_configuration import ContextBuildConfig
-from assistant_rh_api.core.ports.retrieval import ContentStorePort
+from assistant_rh_api.core.models.retrieval import LegalReference
+from assistant_rh_api.core.pipeline.steps.legal_references import (
+    ArticleCitation,
+    cited_articles,
+    matches_numbered_article,
+    normalize_number,
+    number_variants,
+    resolve_article,
+    structured_articles,
+)
+from assistant_rh_api.core.ports.retrieval import ArticleStorePort, ContentStorePort
+from assistant_rh_api.core.sources import article_id_from_url
 
 
 def thaw(value: Any) -> Any:
@@ -21,6 +32,15 @@ def thaw(value: Any) -> Any:
     if isinstance(value, (tuple, list)):
         return [thaw(child) for child in value]
     return value
+
+
+def _other_version_of_requested_article(
+    requests: Sequence[ArticleCitation], number: str, title: str, version: str, cid: str,
+) -> bool:
+    if any(citation.identifier == version for citation in requests if citation.identifier):
+        return False
+    matching = [citation for citation in requests if (citation.cid and citation.cid == cid) or matches_numbered_article(citation, number, title)]
+    return bool(matching) and all(citation.identifier and citation.identifier != version for citation in matching)
 
 
 class ContextBuilder:
@@ -36,14 +56,18 @@ class ContextBuilder:
       4. Append legal references cited inside the selected sections.
     """
 
-    def __init__(self, config: ContextBuildConfig, content_store: ContentStorePort):
+    def __init__(self, config: ContextBuildConfig, content_store: ContentStorePort, *, article_store: ArticleStorePort | None = None):
         self.config = config
         self.content_store = content_store
+        self.article_store = article_store
 
-    async def build(self, sections: Sequence[AggregatedSection], *, ministry: str | None = None) -> ContextBuildResult:
+    def question_articles(self, question: str) -> tuple[ArticleCitation, ...]:
+        if self.article_store is not None and self.config.get_legal_refs_budget() > 0:
+            return cited_articles(question)
+        return ()
+
+    async def build(self, sections: Sequence[AggregatedSection], *, ministry: str | None = None, question: str = "") -> ContextBuildResult:
         sections = tuple(sections)
-        if not sections:
-            return ContextBuildResult((), {}, ContextBuildDiagnostics(token_budget=self.config.get_token_budget()))
         store_errors: list[str] = []
 
         budget = self.config.get_token_budget()
@@ -51,6 +75,34 @@ class ContextBuilder:
         doc_threshold = self.config.get_doc_entire_threshold()
         max_sections = self.config.get_max_sections()
         refs_budget = self.config.get_legal_refs_budget()
+
+        question_citations = self.question_articles(question)
+        # Bind version IDs to their article before filtering the retrieved sections.
+        unbound_ids = tuple(dict.fromkeys(c.identifier for c in question_citations if c.identifier and not (c.number and c.title)))
+        identified = await self._load_articles((), unbound_ids, store_errors)
+        version_requests = tuple(
+            replace(citation, number=normalize_number(ref.number), title=ref.title, cid=ref.cid)
+            if citation.identifier in unbound_ids and (ref := resolve_article(citation, identified)) is not None
+            else citation
+            for citation in question_citations
+        )
+        if any(c.identifier and (c.cid or (c.number and c.title)) for c in version_requests):
+            # A version already found by ordinary retrieval can also be out of scope.
+            sections = tuple(
+                section for section in sections
+                if not (
+                    (version := article_id_from_url(str(section.metadata.get("doc_url") or "")))
+                    and _other_version_of_requested_article(
+                        version_requests,
+                        str(section.metadata.get("number") or ""),
+                        str(section.metadata.get("full_title") or section.metadata.get("doc_title") or ""),
+                        version,
+                        str(section.metadata.get("cid") or ""),
+                    )
+                )
+            )
+        else:
+            version_requests = ()
 
         selected: List[ContextItem] = []
         used_ids: Set[str] = set()
@@ -155,8 +207,98 @@ class ContextBuilder:
 
         # Step 4 – resolve legal references from rag_chunks_dgafp and inject
         refs_tokens = 0
-        all_ref_numbers = self._collect_ref_numbers(selected)
-        cid_map = await self._resolve_cids(all_ref_numbers, store_errors) if all_ref_numbers else {}
+        entries = tuple(ref for item in selected for ref in self._reference_entries(item.references_juridiques))
+        legacy_numbers = tuple(dict.fromkeys(str(ref["number"]) for ref in entries if ref.get("number") and not structured_articles(ref)))
+        citations: dict[ArticleCitation, ContextItem | None] = {}
+        if self.article_store is not None and refs_budget > 0:
+            citations.update(dict.fromkeys(question_citations))
+            for item in selected:
+                for citation in cited_articles(item.content):
+                    citations.setdefault(citation, item)
+                for entry in self._reference_entries(item.references_juridiques):
+                    for citation in structured_articles(entry):
+                        citations.setdefault(citation, item)
+        numbers = tuple(dict.fromkeys(
+            number for citation in citations if citation.number and not (citation.identifier or citation.cid)
+            for number in number_variants(citation.number)
+        ))
+        identifiers = tuple(dict.fromkeys(c.identifier for c in citations if c.identifier and c.identifier not in unbound_ids))
+        cids = tuple(dict.fromkeys(c.cid for c in citations if c.cid))
+        other_articles = await self._load_articles(numbers, identifiers, store_errors, cids=cids)
+        references = tuple(
+            ref for ref in (*identified, *other_articles)
+            if not _other_version_of_requested_article(version_requests, ref.number, ref.title, article_id_from_url(ref.url), ref.cid)
+        )
+        by_number: dict[str, list[LegalReference]] = defaultdict(list)
+        for ref in references:
+            by_number[normalize_number(ref.number)].append(ref)
+        resolved = {
+            citation: article
+            for citation in citations
+            if (article := resolve_article(citation, references if citation.identifier or citation.cid else by_number.get(citation.number, ())))
+            is not None
+        }
+        legacy_refs = await self._load_references(legacy_numbers, store_errors)
+        legacy_by_number: dict[str, list[LegalReference]] = defaultdict(list)
+        for ref in legacy_refs:
+            if ref.cid and not _other_version_of_requested_article(version_requests, ref.number, ref.title, article_id_from_url(ref.url), ref.cid):
+                legacy_by_number[normalize_number(ref.number)].append(ref)
+        cid_map = {
+            number: self._reference_metadata(matches[0])
+            for number in legacy_numbers
+            if len(matches := legacy_by_number[normalize_number(number)]) == 1
+        }
+
+        # Give exact articles room before formatting related-reference notes.
+        articles: list[ContextItem] = []
+        resolved_versions = {article_id_from_url(ref.url) for ref in resolved.values()}
+        served_versions = {article_id_from_url(item.document_url or "") for item in selected} & resolved_versions
+        protected: set[int] = set()
+        for citation, ref in resolved.items():
+            origin = citations[citation]
+            if origin is not None and not any(item is origin for item in selected):
+                continue
+            version = article_id_from_url(ref.url)
+            ref_tokens = estimate_tokens(ref.text)
+            if version in served_versions or not ref.text.strip() or refs_tokens + ref_tokens > refs_budget:
+                continue
+
+            victims = self._displaced_sections(
+                selected,
+                protected | {id(origin)},
+                served_versions,
+                slots_needed=len(selected) + len(articles) + 1 - max_sections,
+                tokens_needed=tokens_used + ref_tokens - budget,
+            )
+            if victims is None:
+                continue
+            selected = [item for item in selected if id(item) not in victims]
+            if origin is not None:
+                protected.add(id(origin))
+
+            number = ref.number.strip()
+            heading = f"Article {number or version}"
+            articles.append(
+                ContextItem(
+                    section_id=None,
+                    heading=heading,
+                    content=ref.text,
+                    score=0.0,
+                    publisher="Légifrance",
+                    document_title=f"{heading} - {ref.title}" if ref.title else heading,
+                    document_url=ref.url,
+                    token_estimate=ref_tokens,
+                    metadata={"number": number, "cid": ref.cid, "full_title": ref.title, "article_version": version},
+                )
+            )
+            served_versions.add(version)
+            cid_map.setdefault(number or version, self._reference_metadata(ref))
+            tokens_used += ref_tokens - sum(item.token_estimate for item in victims.values())
+            refs_tokens += ref_tokens
+
+        if articles:
+            full_doc_count = sum(bool(item.metadata.get("is_doc_entire")) for item in selected)
+            tri_added = sum(bool(item.metadata.get("is_triangulation")) for item in selected)
 
         # Allocate the legal-refs budget primary-content-first: triangulation
         # items are publisher-diversity fillers and must not consume refs_budget
@@ -167,11 +309,11 @@ class ContextBuilder:
         for index in refs_order:
             item = selected[index]
             if item.references_juridiques and refs_tokens < refs_budget:
-                item = self._enrich_refs_with_cid(item, cid_map)
+                item = self._enrich_refs_with_cid(item, cid_map, resolved)
                 selected[index] = item
                 ref_text = self._format_references(item.references_juridiques)
                 ref_tokens = estimate_tokens(ref_text)
-                if refs_tokens + ref_tokens <= refs_budget:
+                if refs_tokens + ref_tokens <= refs_budget and (not articles or tokens_used + ref_tokens <= budget):
                     selected[index] = replace(
                         item,
                         content=item.content + f"\n\n---\nReferences juridiques :\n{ref_text}",
@@ -181,10 +323,30 @@ class ContextBuilder:
                     refs_tokens += ref_tokens
 
         return ContextBuildResult(
-            tuple(selected),
+            (*selected, *articles),
             cid_map,
             ContextBuildDiagnostics(tokens_used, budget, full_doc_count, tri_added, refs_tokens, tuple(store_errors)),
         )
+
+    @staticmethod
+    def _displaced_sections(
+        selected: list[ContextItem],
+        protected: set[int],
+        served_versions: set[str],
+        *,
+        slots_needed: int,
+        tokens_needed: int,
+    ) -> dict[int, ContextItem] | None:
+        victims: dict[int, ContextItem] = {}
+        for item in reversed(selected):
+            if slots_needed <= 0 and tokens_needed <= 0:
+                return victims
+            if id(item) in protected or article_id_from_url(item.document_url or "") in served_versions:
+                continue
+            victims[id(item)] = item
+            slots_needed -= 1
+            tokens_needed -= item.token_estimate
+        return victims if slots_needed <= 0 and tokens_needed <= 0 else None
 
     async def _load_full_document(self, doc_id: str, errors: list[str], ministry: str | None) -> dict | None:
         try:
@@ -245,35 +407,45 @@ class ContextBuilder:
         )
 
     @staticmethod
-    def _collect_ref_numbers(items: List[ContextItem]) -> List[str]:
-        """Extract all article numbers from references_juridiques across items."""
-        numbers = []
-        for item in items:
-            refs = thaw(item.references_juridiques)
-            if not refs:
-                continue
-            if isinstance(refs, str):
-                try:
-                    refs = json.loads(refs)
-                except (ValueError, json.JSONDecodeError):
-                    continue
-            if isinstance(refs, list):
-                for r in refs:
-                    if isinstance(r, dict) and r.get("number"):
-                        numbers.append(r["number"])
-        return list(dict.fromkeys(numbers))
+    def _reference_entries(value: Any) -> tuple[dict, ...]:
+        refs = thaw(value)
+        if isinstance(refs, str):
+            try:
+                refs = json.loads(refs)
+            except ValueError:
+                return ()
+        return tuple(ref for ref in refs if isinstance(ref, dict)) if isinstance(refs, list) else ((refs,) if isinstance(refs, dict) else ())
 
-    async def _resolve_cids(self, numbers: List[str], errors: list[str]) -> dict[str, dict[str, str]]:
+    async def _load_articles(
+        self, numbers: tuple[str, ...], identifiers: tuple[str, ...], errors: list[str], *, cids: tuple[str, ...] = (),
+    ) -> tuple[LegalReference, ...]:
+        if self.article_store is None or (not numbers and not identifiers and not cids):
+            return ()
         try:
-            references = await self.content_store.references(tuple(numbers))
+            if cids:
+                return await self.article_store.find(numbers, identifiers=identifiers, cids=cids)
+            return await self.article_store.find(numbers, identifiers=identifiers)
         except (DatabaseUnavailable, DatabaseFailure, DatabaseConflict) as exc:
             errors.append(exc.code)
-            return {}
-        # B2 specifies stable port ordering; preserve the legacy last nonempty CID.
-        return {ref.number: {"cid": ref.cid, "url": ref.url, "title": ref.title} for ref in references if ref.cid}
+            return ()
+
+    async def _load_references(self, numbers: tuple[str, ...], errors: list[str]) -> tuple[LegalReference, ...]:
+        if not numbers:
+            return ()
+        try:
+            return await self.content_store.references(numbers)
+        except (DatabaseUnavailable, DatabaseFailure, DatabaseConflict) as exc:
+            errors.append(exc.code)
+            return ()
 
     @staticmethod
-    def _enrich_refs_with_cid(item: ContextItem, cid_map: Dict[str, Dict[str, str]]) -> ContextItem:
+    def _reference_metadata(article: LegalReference) -> dict[str, str]:
+        return {"cid": article.cid, "url": article.url, "title": article.title}
+
+    @staticmethod
+    def _enrich_refs_with_cid(
+        item: ContextItem, cid_map: Dict[str, Dict[str, str]], resolved: dict[ArticleCitation, LegalReference],
+    ) -> ContextItem:
         """Add cid/url to references_juridiques entries if found in cid_map."""
         refs = thaw(item.references_juridiques)
         if not refs:
@@ -285,8 +457,19 @@ class ContextBuilder:
                 return item
         if isinstance(refs, list):
             for r in refs:
-                if isinstance(r, dict) and r.get("number") in cid_map:
-                    r.update(cid_map[r["number"]])
+                if not isinstance(r, dict):
+                    continue
+                citations = structured_articles(r)
+                if citations:
+                    articles = {resolved[citation] for citation in citations if citation in resolved}
+                    match = ContextBuilder._reference_metadata(articles.pop()) if len(articles) == 1 else None
+                else:
+                    match = cid_map.get(r.get("number"))
+                if match is None:
+                    continue
+                if any(r.get(key) and r[key] != match[key] for key in ("cid", "url", "title")):
+                    continue
+                r.update({key: value for key, value in match.items() if not r.get(key)})
             return replace(item, references_juridiques=tuple(refs))
         return item
 

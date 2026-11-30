@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS public.rag_chunks_dgafp (
     embedding_m3 VECTOR(3), embedding_bge_scw VECTOR(3),
     chunk_text_tsv TSVECTOR GENERATED ALWAYS AS (to_tsvector('french', chunk_text)) STORED
 );
+ALTER TABLE public.rag_chunks_dgafp ADD COLUMN IF NOT EXISTS status TEXT;
+ALTER TABLE public.rag_chunks_dgafp ADD COLUMN IF NOT EXISTS start_date DATE;
+ALTER TABLE public.rag_chunks_dgafp ADD COLUMN IF NOT EXISTS end_date DATE;
 CREATE TABLE IF NOT EXISTS public.rag_chunks_mso (LIKE public.rag_chunks_matte INCLUDING ALL);
 CREATE TABLE IF NOT EXISTS public.rag_chunks_mi (LIKE public.rag_chunks_matte INCLUDING ALL);
 CREATE TABLE IF NOT EXISTS public.rag_chunks_masa (LIKE public.rag_chunks_matte INCLUDING ALL);

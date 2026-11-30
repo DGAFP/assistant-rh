@@ -12,10 +12,16 @@ from assistant_rh_api.handlers.app import create_app
 from psycopg.types.json import Jsonb
 
 from apps.api.tests.auth_fakes import service
+from scripts.conformance.m0b_replay import compare, replay_candidate
+from scripts.conformance.m2_frozen_api import capture_case
 
 pytestmark = pytest.mark.anyio
 DOC = "00000000-0000-0000-0000-000000000463"
 SECTION = "00000000-0000-0000-0000-000000001463"
+ARTICLE_ID = "LEGIARTI000000000014"
+ARTICLE_URL = f"https://www.legifrance.gouv.fr/codes/article_lc/{ARTICLE_ID}"
+GUIDE = "Congés synthétiques. Voir l’article L. 332-4 du CGFP."
+ARTICLE_TEXT = "Texte officiel de l’article."
 
 
 @pytest.mark.parametrize("fallback", [False, True])
@@ -36,14 +42,21 @@ async def test_real_runtime_wiring_nonstream_and_provider_fallback(repository_db
             ),
         )
         await connection.execute(
-            "INSERT INTO public.rag_documents VALUES (%s, 'guide', 'Guide interne', %s, 'MATTE', 'Congés synthétiques.', 20)",
-            (DOC, "https://storage.invalid/file?X-Amz-Signature=SECRET"),
+            "INSERT INTO public.rag_documents VALUES (%s, 'guide', 'Guide interne', %s, 'MATTE', %s, 20)",
+            (DOC, "https://storage.invalid/file?X-Amz-Signature=SECRET", GUIDE),
         )
         await connection.execute(
-            "INSERT INTO public.rag_sections VALUES (%s, %s, 'Congés', 'Guide > Congés', 'Congés synthétiques.', NULL)", (SECTION, DOC)
+            "INSERT INTO public.rag_sections VALUES (%s, %s, 'Congés', 'Guide > Congés', %s, NULL)", (SECTION, DOC, GUIDE)
         )
         await connection.execute(
             "INSERT INTO public.rag_chunks_matte (hash_id, chunk_text, section_id) VALUES ('c6-chunk', 'Congés annuels', %s)", (SECTION,)
+        )
+        await connection.execute(
+            """
+            INSERT INTO public.rag_chunks_dgafp (chunk_id, chunk_text, number, cid, url, full_title, status)
+            VALUES ('legal-c6', %s, 'L332-4', 'LEGIARTI000000000004', %s, 'Code général de la fonction publique', 'VIGUEUR')
+            """,
+            (ARTICLE_TEXT, ARTICLE_URL),
         )
     calls = []
 
@@ -90,13 +103,27 @@ async def test_real_runtime_wiring_nonstream_and_provider_fallback(repository_db
     run = await ChatRunStore(repository_db).get(body["x_assistant_rh"]["turn_id"])
     assert run.status == "completed" and run.sources[0].document_id == DOC
     assert body["x_assistant_rh"]["sources"][0]["url"] is None and "SECRET" not in response.text
+    assert run.sources[1].doc_ref == ARTICLE_ID and body["x_assistant_rh"]["sources"][1]["url"] == ARTICLE_URL
     assert "X-Amz-Signature" not in json.dumps(json_data(run))
     assert run.events[-1].output_ref["diagnostics"]["outcome"]["provider"] == ("scaleway" if fallback else "albert")
     assert all(payload.get("stream") is False for _, path, payload in calls if path.endswith("/chat/completions"))
     assert any(path.endswith("/embeddings") for _, path, _ in calls)
     assert any(path.endswith("/rerank") for _, path, _ in calls)
     generation_calls = [payload for _, _, payload in calls if payload.get("model") in ("synthetic-generator", "llama-3.1-70b-instruct")]
-    assert all("Congés synthétiques." in payload["messages"][-1]["content"] for payload in generation_calls)
+    assert generation_calls and all(GUIDE in payload["messages"][-1]["content"] for payload in generation_calls)
+    assert all(ARTICLE_TEXT in payload["messages"][-1]["content"] for payload in generation_calls)
+
+    if not fallback:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(provider), trust_env=False) as providers:
+            case = await capture_case(
+                {"id": 1, "model": "assistant-rh-matte", "question": "Congés"}, repository_db, providers, environment, "2026-11-30"
+            )
+        assert [call["operation"] for call in case["stores"]].count("articles.find") == 1
+        replayed = await replay_candidate(case)
+        assert compare(case, replayed)["exact"] and replayed["api"] == case["api"]
+        case["stores"] = [call for call in case["stores"] if call["operation"] != "articles.find"]
+        with pytest.raises(AssertionError, match="Unrecorded or repeated port call: articles.find"):
+            await replay_candidate(case)
 
 
 async def test_app_lifespan_owns_real_chat_service_and_closes_resources(repository_dsn):

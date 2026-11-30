@@ -20,13 +20,14 @@ _DASH_TRANSLATION = str.maketrans(
 )
 
 
-def _fold(text: str) -> str:
-    """Make matching insensitive to case, accents and Unicode dash variants."""
+def fold_legal_text(text: str, *, lowercase: bool = True) -> str:
+    """Normalize accents and Unicode dash variants for legal matching."""
     if not text:
         return ""
     text = text.translate(_DASH_TRANSLATION)
     nfkd = unicodedata.normalize("NFKD", text)
-    return "".join(c for c in nfkd if not unicodedata.combining(c)).lower()
+    folded = "".join(c for c in nfkd if not unicodedata.combining(c))
+    return folded.lower() if lowercase else folded
 
 
 _LEGAL_SEARCH_HINT_PATTERNS = (
@@ -87,7 +88,7 @@ def should_force_legal_search(
         return False
 
     raw = query if processed_query == query else f"{query}\n{processed_query}"
-    haystack = _fold(raw)
+    haystack = fold_legal_text(raw)
     if any(pattern.search(haystack) for pattern in _LEGAL_SEARCH_HINT_PATTERNS):
         return True
 

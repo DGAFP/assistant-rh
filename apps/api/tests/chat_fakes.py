@@ -133,6 +133,9 @@ class Content:
     async def references(self, numbers):
         return ()
 
+    async def find(self, numbers, *, identifiers=(), cids=()):
+        return ()
+
 
 class Reranker:
     async def rerank(self, query, documents, *, top_k=None):
@@ -180,7 +183,7 @@ class Runtime:
                 Retriever(self.search, {"albert": Embeddings()}, tuple(t.source for t in search_catalog())),
                 SectionAggregator(settings.aggregation, content, Reranker()),
                 ContextSelector(settings.selector, prompts, prompts, self.llm),
-                ContextBuilder(settings.context, content),
+                ContextBuilder(settings.context, content, article_store=content),
                 Generator(settings.generation, prompts, prompts, self.llm),
             )
             self.pipelines.append(pipeline)

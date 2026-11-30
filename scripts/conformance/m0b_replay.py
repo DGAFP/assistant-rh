@@ -175,6 +175,8 @@ async def run_candidate(case, stores, *, complete=None):
     replacements = {
         "SearchStore": lambda *args: stores["search"],
         "ContentStore": lambda *args: stores["content"],
+        # The historical M0b snapshot predates the versioned article catalogue.
+        "LegalArticleStore": lambda *args: stores.get("articles"),
         "PromptStore": lambda *args: stores["prompts"],
         "AcronymStore": lambda *args: stores["acronyms"],
         "PackagedPromptStore": lambda: stores["packaged"],
@@ -257,6 +259,8 @@ async def replay_candidate(case, *, complete=None):
 
     tape = Tape(case["stores"], legacy_document_ministry=case["effective_ministry"])
     stores = {name: ReplayStore(name, tape) for name in ("config", "search", "content", "prompts", "packaged", "acronyms")}
+    if case.get("schema") == "m2-frozen-api-v2":
+        stores["articles"] = ReplayStore("articles", tape)
     if case.get("retrieval_boundary") == "retriever_output":
         stores["retriever"] = ReplayStore("retriever", tape)
     with deny_network():

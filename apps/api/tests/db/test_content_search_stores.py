@@ -2,9 +2,11 @@ from dataclasses import replace
 
 import pytest
 from assistant_rh_api.core.models.retrieval import SearchRequest
-from assistant_rh_api.db.content_store import TABLES, ContentStore
+from assistant_rh_api.db.content_store import TABLES, ContentStore, LegalArticleStore
 from assistant_rh_api.db.search_store import SearchStore
 from psycopg import sql
+
+from scripts.conformance.m0b_values import RecordedStore, ReplayStore, Tape
 
 pytestmark = pytest.mark.anyio
 DOC = "00000000-0000-0000-0000-000000000001"
@@ -57,14 +59,55 @@ async def test_content_present_absent_dedup_order_and_legal_refs(corpus):
     assert [s.section_id for s in sections] == [SEC1, SEC2]
     assert sections[0].document == docs[0]
     assert sections[0].legal_references[0]["number"] == "1"
+    async with corpus.transaction() as connection:
+        await connection.execute(
+            """
+            INSERT INTO public.rag_chunks_dgafp (chunk_id, chunk_text, number, cid, url, full_title)
+            VALUES ('CID_r2s', 'Résumé exclu', '1', 'CID', 'https://example.invalid/law', 'Loi')
+            """
+        )
     refs = await store.references(("1", "1", "absent"))
     assert len(refs) == 1 and refs[0].cid == "CID"
+    articles = await LegalArticleStore(corpus).find(("1",))
+    assert len(articles) == 1 and articles[0].text == "Congés annuels\n\nCongés annuels"
     chunks = await store.chunks("service_public", ("b", "a", "absent", "a"))
     assert [c.chunk_id for c in chunks] == ["a", "b"]
     assert all(c.section_id == SEC1 for c in chunks)
     assert await store.documents(()) == await store.sections(()) == await store.references(()) == ()
     assert await store.chunks("matte", ()) == ()
     assert await store.documents((MISSING,)) == await store.sections((MISSING,)) == ()
+
+
+async def test_legal_reference_lookup_accepts_version_ids_and_provides_validity(repository_db):
+    current = "LEGIARTI000000000010"
+    former = "JORFARTI000000000011"
+    async with repository_db.transaction() as connection:
+        await connection.execute(
+            """
+            INSERT INTO public.rag_chunks_dgafp (chunk_id, chunk_text, number, cid, url, full_title, status, start_date, end_date)
+            VALUES
+                ('current', 'Texte en vigueur', '4 bis', 'LEGIARTI000000000001',
+                 'https://www.legifrance.gouv.fr/loda/article_lc/' || %s, 'Décret n° 86-83', 'VIGUEUR', CURRENT_DATE - 1, NULL),
+                ('former', 'Texte abrogé', '4 bis', 'LEGIARTI000000000001',
+                 'https://www.legifrance.gouv.fr/jorf/article_jo/' || %s || '/', 'Décret n° 86-83', 'ABROGE', CURRENT_DATE - 7, CURRENT_DATE - 1)
+            """,
+            (current, former),
+        )
+    store = LegalArticleStore(repository_db)
+
+    expected = {"Texte en vigueur": True, "Texte abrogé": False}
+    assert {ref.text: ref.in_force for ref in await store.find(("4 bis",))} == expected
+    records = []
+    recorder = RecordedStore("articles", store, records)
+    by_cid = await recorder.find((), cids=("LEGIARTI000000000001",))
+    assert {ref.text: ref.in_force for ref in by_cid} == expected
+    official = await recorder.find((), identifiers=(former,))
+    assert len(official) == 1 and official[0].text == "Texte abrogé"
+    tape = Tape(records)
+    replay = ReplayStore("articles", tape)
+    assert await replay.find((), cids=("LEGIARTI000000000001",)) == by_cid
+    assert await replay.find((), identifiers=(former,)) == official
+    tape.assert_consumed()
 
 
 @pytest.mark.parametrize("source", list(TABLES))
