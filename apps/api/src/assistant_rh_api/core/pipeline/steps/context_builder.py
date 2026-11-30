@@ -35,11 +35,11 @@ def thaw(value: Any) -> Any:
 
 
 def _other_version_of_requested_article(
-    requests: Sequence[ArticleCitation], number: str, title: str, version: str,
+    requests: Sequence[ArticleCitation], number: str, title: str, version: str, cid: str,
 ) -> bool:
     if any(citation.identifier == version for citation in requests if citation.identifier):
         return False
-    matching = [citation for citation in requests if matches_numbered_article(citation, number, title)]
+    matching = [citation for citation in requests if (citation.cid and citation.cid == cid) or matches_numbered_article(citation, number, title)]
     return bool(matching) and all(citation.identifier and citation.identifier != version for citation in matching)
 
 
@@ -61,6 +61,11 @@ class ContextBuilder:
         self.content_store = content_store
         self.article_store = article_store
 
+    def question_articles(self, question: str) -> tuple[ArticleCitation, ...]:
+        if self.article_store is not None and self.config.get_legal_refs_budget() > 0:
+            return cited_articles(question)
+        return ()
+
     async def build(self, sections: Sequence[AggregatedSection], *, ministry: str | None = None, question: str = "") -> ContextBuildResult:
         sections = tuple(sections)
         store_errors: list[str] = []
@@ -71,9 +76,17 @@ class ContextBuilder:
         max_sections = self.config.get_max_sections()
         refs_budget = self.config.get_legal_refs_budget()
 
-        question_citations = cited_articles(question) if self.article_store is not None and refs_budget > 0 else ()
-        version_requests = question_citations if any(c.identifier and c.number and c.title for c in question_citations) else ()
-        if version_requests:
+        question_citations = self.question_articles(question)
+        # Bind version IDs to their article before filtering the retrieved sections.
+        unbound_ids = tuple(dict.fromkeys(c.identifier for c in question_citations if c.identifier and not (c.number and c.title)))
+        identified = await self._load_articles((), unbound_ids, store_errors)
+        version_requests = tuple(
+            replace(citation, number=normalize_number(ref.number), title=ref.title, cid=ref.cid)
+            if citation.identifier in unbound_ids and (ref := resolve_article(citation, identified)) is not None
+            else citation
+            for citation in question_citations
+        )
+        if any(c.identifier and (c.cid or (c.number and c.title)) for c in version_requests):
             # A version already found by ordinary retrieval can also be out of scope.
             sections = tuple(
                 section for section in sections
@@ -84,9 +97,12 @@ class ContextBuilder:
                         str(section.metadata.get("number") or ""),
                         str(section.metadata.get("full_title") or section.metadata.get("doc_title") or ""),
                         version,
+                        str(section.metadata.get("cid") or ""),
                     )
                 )
             )
+        else:
+            version_requests = ()
 
         selected: List[ContextItem] = []
         used_ids: Set[str] = set()
@@ -203,12 +219,15 @@ class ContextBuilder:
                     for citation in structured_articles(entry):
                         citations.setdefault(citation, item)
         numbers = tuple(dict.fromkeys(
-            number for citation in citations if citation.number and not citation.identifier for number in number_variants(citation.number)
+            number for citation in citations if citation.number and not (citation.identifier or citation.cid)
+            for number in number_variants(citation.number)
         ))
-        identifiers = tuple(dict.fromkeys(citation.identifier for citation in citations if citation.identifier))
+        identifiers = tuple(dict.fromkeys(c.identifier for c in citations if c.identifier and c.identifier not in unbound_ids))
+        cids = tuple(dict.fromkeys(c.cid for c in citations if c.cid))
+        other_articles = await self._load_articles(numbers, identifiers, store_errors, cids=cids)
         references = tuple(
-            ref for ref in await self._load_articles(numbers, identifiers, store_errors)
-            if not _other_version_of_requested_article(version_requests, ref.number, ref.title, article_id_from_url(ref.url))
+            ref for ref in (*identified, *other_articles)
+            if not _other_version_of_requested_article(version_requests, ref.number, ref.title, article_id_from_url(ref.url), ref.cid)
         )
         by_number: dict[str, list[LegalReference]] = defaultdict(list)
         for ref in references:
@@ -216,12 +235,13 @@ class ContextBuilder:
         resolved = {
             citation: article
             for citation in citations
-            if (article := resolve_article(citation, references if citation.identifier else by_number.get(citation.number, ()))) is not None
+            if (article := resolve_article(citation, references if citation.identifier or citation.cid else by_number.get(citation.number, ())))
+            is not None
         }
         legacy_refs = await self._load_references(legacy_numbers, store_errors)
         legacy_by_number: dict[str, list[LegalReference]] = defaultdict(list)
         for ref in legacy_refs:
-            if ref.cid and not _other_version_of_requested_article(version_requests, ref.number, ref.title, article_id_from_url(ref.url)):
+            if ref.cid and not _other_version_of_requested_article(version_requests, ref.number, ref.title, article_id_from_url(ref.url), ref.cid):
                 legacy_by_number[normalize_number(ref.number)].append(ref)
         cid_map = {
             number: self._reference_metadata(matches[0])
@@ -396,10 +416,14 @@ class ContextBuilder:
                 return ()
         return tuple(ref for ref in refs if isinstance(ref, dict)) if isinstance(refs, list) else ((refs,) if isinstance(refs, dict) else ())
 
-    async def _load_articles(self, numbers: tuple[str, ...], identifiers: tuple[str, ...], errors: list[str]) -> tuple[LegalReference, ...]:
-        if self.article_store is None or (not numbers and not identifiers):
+    async def _load_articles(
+        self, numbers: tuple[str, ...], identifiers: tuple[str, ...], errors: list[str], *, cids: tuple[str, ...] = (),
+    ) -> tuple[LegalReference, ...]:
+        if self.article_store is None or (not numbers and not identifiers and not cids):
             return ()
         try:
+            if cids:
+                return await self.article_store.find(numbers, identifiers=identifiers, cids=cids)
             return await self.article_store.find(numbers, identifiers=identifiers)
         except (DatabaseUnavailable, DatabaseFailure, DatabaseConflict) as exc:
             errors.append(exc.code)

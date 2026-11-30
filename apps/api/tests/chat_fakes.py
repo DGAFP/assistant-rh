@@ -133,7 +133,7 @@ class Content:
     async def references(self, numbers):
         return ()
 
-    async def find(self, numbers, *, identifiers=()):
+    async def find(self, numbers, *, identifiers=(), cids=()):
         return ()
 
 

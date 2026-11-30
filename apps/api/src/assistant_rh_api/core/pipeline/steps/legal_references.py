@@ -53,6 +53,7 @@ class ArticleCitation:
     title: str = ""
     identifier: str = ""
     title_first: bool = False
+    cid: str = ""
 
 
 def normalize_number(number: str) -> str:
@@ -110,11 +111,11 @@ def structured_articles(reference: dict) -> tuple[ArticleCitation, ...]:
         title = f"décret n° {reference['decret_number']}"
     number = normalize_number(str(reference.get("number") or ""))
     identifier = article_id_from_url(str(reference.get("url") or ""))
-    cid = str(reference.get("cid") or "").upper()
-    if not identifier and re.fullmatch(ARTICLE_ID_PATTERN, cid):
-        identifier = cid
     if identifier:
         return (ArticleCitation(number, identifier=identifier),)
+    cid = str(reference.get("cid") or "").upper()
+    if re.fullmatch(ARTICLE_ID_PATTERN, cid):
+        return (ArticleCitation(number, cid=cid),)
     if number and title:
         return (ArticleCitation(number, title),)
     return cited_articles(f"{title}: {reference.get('complement') or ''}")
@@ -161,8 +162,13 @@ def resolve_article(citation: ArticleCitation, candidates: Sequence[LegalReferen
         if citation.identifier:
             if citation.identifier != version:
                 continue
-        elif not article.in_force or not citation.title:
-            continue
+        else:
+            if not article.in_force:
+                continue
+            if citation.cid and citation.cid != article.cid:
+                continue
+            if not citation.cid and not citation.title:
+                continue
         if citation.title and not _matches_title(citation, article.title):
             continue
         matches.setdefault(version, article)

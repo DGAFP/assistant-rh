@@ -157,7 +157,11 @@ def final_sources(items: tuple[ContextItem, ...]) -> tuple[RunSource, ...]:
                 continue
             seen_versions.add(version)
             if not reference or reference in seen or version == metadata.get("article_version"):
-                reference = version if version not in seen else f"legifrance:{version}"
+                reference = version
+                suffix = 1
+                while reference in seen:
+                    reference = f"legifrance-{version}-{suffix}"
+                    suffix += 1
         if not reference:
             reference = "source-" + sha256(f"{item.publisher}\n{item.section_id}\n{title}\n{item.document_url}".encode()).hexdigest()
         if reference in seen:

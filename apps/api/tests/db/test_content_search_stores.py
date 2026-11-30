@@ -88,19 +88,25 @@ async def test_legal_reference_lookup_accepts_version_ids_and_provides_validity(
             VALUES
                 ('current', 'Texte en vigueur', '4 bis', 'LEGIARTI000000000001',
                  'https://www.legifrance.gouv.fr/loda/article_lc/' || %s, 'Décret n° 86-83', 'VIGUEUR', CURRENT_DATE - 1, NULL),
-                ('former', 'Texte abrogé', '4 bis', 'LEGIARTI000000000002',
+                ('former', 'Texte abrogé', '4 bis', 'LEGIARTI000000000001',
                  'https://www.legifrance.gouv.fr/jorf/article_jo/' || %s || '/', 'Décret n° 86-83', 'ABROGE', CURRENT_DATE - 7, CURRENT_DATE - 1)
             """,
             (current, former),
         )
     store = LegalArticleStore(repository_db)
 
-    assert [ref.in_force for ref in await store.find(("4 bis",))] == [True, False]
+    expected = {"Texte en vigueur": True, "Texte abrogé": False}
+    assert {ref.text: ref.in_force for ref in await store.find(("4 bis",))} == expected
     records = []
-    official = await RecordedStore("articles", store, records).find((), identifiers=(former,))
+    recorder = RecordedStore("articles", store, records)
+    by_cid = await recorder.find((), cids=("LEGIARTI000000000001",))
+    assert {ref.text: ref.in_force for ref in by_cid} == expected
+    official = await recorder.find((), identifiers=(former,))
     assert len(official) == 1 and official[0].text == "Texte abrogé"
     tape = Tape(records)
-    assert await ReplayStore("articles", tape).find((), identifiers=(former,)) == official
+    replay = ReplayStore("articles", tape)
+    assert await replay.find((), cids=("LEGIARTI000000000001",)) == by_cid
+    assert await replay.find((), identifiers=(former,)) == official
     tape.assert_consumed()
 
 

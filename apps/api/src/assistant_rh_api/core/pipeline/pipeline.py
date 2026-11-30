@@ -148,7 +148,8 @@ class Pipeline:
             measure=selection_metrics,
             attempt=attempt,
         )
-        if selected.all_rejected and not selected.sections:
+        # The selector only judges retrieved sections. The exact article lookup can still supply evidence.
+        if selected.all_rejected and not selected.sections and not self._builder.question_articles(question):
             return ContextBuildResult(items=(), resolved_refs={}, diagnostics=ContextBuildDiagnostics()), True
         built = await context.stage(
             "context-builder",
@@ -157,7 +158,7 @@ class Pipeline:
             measure=context_metrics,
             attempt=attempt,
         )
-        return built, selected.all_rejected
+        return built, selected.all_rejected and not built.items
 
     async def _retrieve(self, query: str, ministry: str, context: RunContext, *, search_mode: SearchMode, top_k: int) -> RetrievalResult:
         retrieved = await self._retriever.retrieve(query, self._config.retrieval, selected_ministry=ministry, search_mode=search_mode, top_k=top_k)

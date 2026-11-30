@@ -47,8 +47,8 @@ async def test_real_pipeline_all_stages_are_persisted_before_return():
 
 
 @pytest.mark.parametrize("stream", [False, True])
-@pytest.mark.parametrize("empty_retrieval", [False, True])
-async def test_chat_persists_the_exact_cgfp_article_as_a_public_source(monkeypatch, stream, empty_retrieval):
+@pytest.mark.parametrize("retrieval", ["selected", "empty", "rejected"])
+async def test_chat_persists_the_exact_cgfp_article_as_a_public_source(monkeypatch, stream, retrieval):
     cid = "LEGIARTI000000000004"
     url = "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000000000014"
 
@@ -58,7 +58,9 @@ async def test_chat_persists_the_exact_cgfp_article_as_a_public_source(monkeypat
 
     monkeypatch.setattr(Content, "find", find)
     runtime = Runtime()
-    runtime.search.empty = empty_retrieval
+    runtime.search.empty = retrieval == "empty"
+    if retrieval == "rejected":
+        runtime.llm.selector_responses = ['{"selected_ids":[],"reason":"Documents hors sujet"}']
     request = ChatInput("assistant-rh", "Que prévoit l’article L. 332‑4 du CGFP ?")
     run, result = await runtime.service.complete(request, await auth(), stream=stream)
 
@@ -66,6 +68,10 @@ async def test_chat_persists_the_exact_cgfp_article_as_a_public_source(monkeypat
     assert run.sources[-1].doc_ref == url.rsplit("/", 1)[-1] and run.sources[-1].access == "public"
     assert run.sources[-1].url == url and url in run.answer
     assert runtime.runs.rows[run.turn_id] is run
+    assert not run.diagnostics["selector_retry_triggered"]
+    if retrieval == "rejected":
+        assert len(run.sources) == 1
+        assert not run.diagnostics["selector_all_rejected"]
 
 
 async def test_concurrent_ministries_do_not_share_prompt_source_result_or_traces():
@@ -246,7 +252,8 @@ async def test_embedding_outage_initial_or_retry_never_becomes_no_answer(monkeyp
     assert not any(request.messages[0].content.startswith("GENERATE") for request in runtime.llm.calls)
 
 
-async def test_retry_empty_candidates_keeps_initial_no_answer():
+@pytest.mark.parametrize("question", ["Question", "Que prévoit l’article L. 332-4 du CGFP ?"])
+async def test_retry_empty_candidates_keeps_initial_no_answer(question):
     runtime = Runtime()
     runtime.llm.selector_responses = ['{"selected_ids":[]}']
 
@@ -255,8 +262,9 @@ async def test_retry_empty_candidates_keeps_initial_no_answer():
             if event.stage == "retriever" and event.attempt_name == "selector_retry" and event.phase == "started":
                 runtime.search.empty = True
 
-    run, _ = await runtime.service.complete(ChatInput("assistant-rh", "Question"), await auth(), sink=Sink())
+    run, _ = await runtime.service.complete(ChatInput("assistant-rh", question), await auth(), sink=Sink())
     assert "pas trouvé" in run.answer and not run.sources and run.diagnostics["selector_all_rejected"]
+    assert run.diagnostics["selector_retry_triggered"]
 
 
 @pytest.mark.parametrize("empty_at", ["retrieval", "context_builder"])

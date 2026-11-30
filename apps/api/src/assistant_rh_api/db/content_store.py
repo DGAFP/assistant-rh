@@ -240,14 +240,19 @@ class LegalArticleStore(ArticleStorePort):
     def __init__(self, database: Database):
         self._database = database
 
-    async def find(self, numbers: tuple[str, ...], *, identifiers: tuple[str, ...] = ()) -> tuple[LegalReference, ...]:
-        if not numbers and not identifiers:
+    async def find(
+        self, numbers: tuple[str, ...], *, identifiers: tuple[str, ...] = (), cids: tuple[str, ...] = (),
+    ) -> tuple[LegalReference, ...]:
+        if not numbers and not identifiers and not cids:
             return ()
         lookup = sql.SQL("number = ANY(%s)")
         parameters: tuple[list[str], ...] = (list(numbers),)
         if identifiers:
             lookup += sql.SQL(" OR url = ANY(%s)")
             parameters += (article_urls(identifiers),)
+        if cids:
+            lookup += sql.SQL(" OR cid = ANY(%s)")
+            parameters += (list(cids),)
         async with self._database.transaction(read_only=True) as connection:
             rows = await (
                 await connection.execute(

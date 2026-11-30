@@ -21,4 +21,6 @@ class ContentStorePort(Protocol):
 
 
 class ArticleStorePort(Protocol):
-    async def find(self, numbers: tuple[str, ...], *, identifiers: tuple[str, ...] = ()) -> tuple[LegalReference, ...]: ...
+    async def find(
+        self, numbers: tuple[str, ...], *, identifiers: tuple[str, ...] = (), cids: tuple[str, ...] = (),
+    ) -> tuple[LegalReference, ...]: ...

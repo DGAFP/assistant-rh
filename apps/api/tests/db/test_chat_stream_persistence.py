@@ -77,8 +77,8 @@ async def test_exact_legifrance_source_is_persisted_and_returned(repository_db, 
     catalogue = LegalArticleStore(repository_db)
     store = ChatRunStore(repository_db)
 
-    async def find(self, numbers, *, identifiers=()):
-        return await catalogue.find(numbers, identifiers=identifiers)
+    async def find(self, numbers, *, identifiers=(), cids=()):
+        return await catalogue.find(numbers, identifiers=identifiers, cids=cids)
 
     monkeypatch.setattr(Content, "find", find)
     runtime = Runtime(runs=store)

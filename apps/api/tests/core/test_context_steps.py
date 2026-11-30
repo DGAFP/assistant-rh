@@ -58,12 +58,12 @@ class Content:
         await asyncio.sleep(0)
         return tuple(row for row in self.reference_rows if row.number in numbers)
 
-    async def find(self, numbers, *, identifiers=()):
+    async def find(self, numbers, *, identifiers=(), cids=()):
         self.calls.append(("articles", numbers))
         await asyncio.sleep(0)
         return tuple(
             row for row in self.reference_rows
-            if row.number in numbers or row.url.rstrip("/").rsplit("/", 1)[-1] in identifiers
+            if row.number in numbers or row.url.rstrip("/").rsplit("/", 1)[-1] in identifiers or row.cid in cids
         )
 
     async def chunks(self, source, ids):
@@ -451,14 +451,45 @@ async def test_request_by_version_preserves_both_versions_of_the_same_article():
     current = AggregatedSection("current", "Version actuelle", "Texte actuel.", (), 0.9,
                                 metadata={"cid": cid, "doc_url": prefix + current_id})
     previous = LegalReference("4", cid, prefix + previous_id, "Décret n° 86-83", "Texte historique.", False)
-    store = Content(references=(previous,))
+    store = Content(references=(previous, replace(previous, url=prefix + current_id, text=current.markdown, in_force=True)))
     builder = ContextBuilder(ContextBuildConfig(), store, article_store=store)
 
-    result = await builder.build((current,), question=f"Que dit {previous_id} ?")
+    result = await builder.build((current,), question=f"Comparez {current_id} et {previous_id}.")
     unknown = await builder.build((current,), question=f"Que dit {cid} ?")
 
     assert [source.doc_ref for source in final_sources(result.items)] == [cid, previous_id]
     assert [source.doc_ref for source in final_sources(unknown.items)] == [cid]
+
+
+async def test_request_by_version_alone_keeps_only_that_version_of_the_article():
+    cid = "LEGIARTI000000000001"
+    prefix = "https://www.legifrance.gouv.fr/loda/article_lc/"
+    old_version = LegalReference("4", cid, prefix + "LEGIARTI000000000011", "Décret n° 86-83", "Texte historique.", False)
+    current_url = prefix + "LEGIARTI000000000010"
+    current = AggregatedSection("current", "Version actuelle", "Texte actuel.", (), 0.9, metadata={"cid": cid, "doc_url": current_url})
+    guide = AggregatedSection("guide", "Guide", "Texte de la fiche.", (), 0.5)
+    store = Content(references=(old_version, replace(old_version, url=current_url, text=current.markdown, in_force=True)))
+    builder = ContextBuilder(ContextBuildConfig(), store, article_store=store)
+
+    result = await builder.build((current, guide), question=f"Que dit la version {old_version.url.rsplit('/', 1)[-1]} ?")
+
+    assert [item.content for item in result.items] == [guide.markdown, old_version.text]
+    assert [source.url for source in final_sources(result.items) if source.url] == [old_version.url]
+
+
+async def test_structured_cid_resolves_the_current_version_instead_of_the_original_version():
+    cid = "LEGIARTI000000000001"
+    prefix = "https://www.legifrance.gouv.fr/loda/article_lc/"
+    current = LegalReference("4", cid, prefix + "LEGIARTI000000000010", "Décret n° 86-83", "Texte actuel.")
+    original = replace(current, url=prefix + cid, text="Texte d’origine.", in_force=False)
+    guide = AggregatedSection("guide", "Guide", "Texte de la fiche.", (), 0.5, references_juridiques=({"cid": cid, "number": "4"},))
+    store = Content(references=(original, current))
+    builder = ContextBuilder(ContextBuildConfig(), store, article_store=store)
+
+    result = await builder.build((guide,))
+
+    assert [source.url for source in final_sources(result.items) if source.url] == [current.url]
+    assert result.items[0].references_juridiques[0]["url"] == current.url
 
 
 @pytest.mark.parametrize("indexed", [True, False])
