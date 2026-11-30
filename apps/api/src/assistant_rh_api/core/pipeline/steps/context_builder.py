@@ -37,6 +37,8 @@ def thaw(value: Any) -> Any:
 def _other_version_of_requested_article(
     requests: Sequence[ArticleCitation], number: str, title: str, version: str,
 ) -> bool:
+    if any(citation.identifier == version for citation in requests if citation.identifier):
+        return False
     matching = [citation for citation in requests if matches_numbered_article(citation, number, title)]
     return bool(matching) and all(citation.identifier and citation.identifier != version for citation in matching)
 
@@ -70,17 +72,15 @@ class ContextBuilder:
         refs_budget = self.config.get_legal_refs_budget()
 
         question_citations = cited_articles(question) if self.article_store is not None and refs_budget > 0 else ()
-        numbered_requests = tuple(citation for citation in question_citations if citation.number and citation.title)
-        if not any(citation.identifier for citation in numbered_requests):
-            numbered_requests = ()
-        if numbered_requests:
+        version_requests = question_citations if any(c.identifier and c.number and c.title for c in question_citations) else ()
+        if version_requests:
             # A version already found by ordinary retrieval can also be out of scope.
             sections = tuple(
                 section for section in sections
                 if not (
                     (version := article_id_from_url(str(section.metadata.get("doc_url") or "")))
                     and _other_version_of_requested_article(
-                        numbered_requests,
+                        version_requests,
                         str(section.metadata.get("number") or ""),
                         str(section.metadata.get("full_title") or section.metadata.get("doc_title") or ""),
                         version,
@@ -208,7 +208,7 @@ class ContextBuilder:
         identifiers = tuple(dict.fromkeys(citation.identifier for citation in citations if citation.identifier))
         references = tuple(
             ref for ref in await self._load_articles(numbers, identifiers, store_errors)
-            if not _other_version_of_requested_article(numbered_requests, ref.number, ref.title, article_id_from_url(ref.url))
+            if not _other_version_of_requested_article(version_requests, ref.number, ref.title, article_id_from_url(ref.url))
         )
         by_number: dict[str, list[LegalReference]] = defaultdict(list)
         for ref in references:
@@ -221,7 +221,7 @@ class ContextBuilder:
         legacy_refs = await self._load_references(legacy_numbers, store_errors)
         legacy_by_number: dict[str, list[LegalReference]] = defaultdict(list)
         for ref in legacy_refs:
-            if ref.cid and not _other_version_of_requested_article(numbered_requests, ref.number, ref.title, article_id_from_url(ref.url)):
+            if ref.cid and not _other_version_of_requested_article(version_requests, ref.number, ref.title, article_id_from_url(ref.url)):
                 legacy_by_number[normalize_number(ref.number)].append(ref)
         cid_map = {
             number: self._reference_metadata(matches[0])
