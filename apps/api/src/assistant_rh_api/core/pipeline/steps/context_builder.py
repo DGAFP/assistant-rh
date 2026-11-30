@@ -15,6 +15,7 @@ from assistant_rh_api.core.models.retrieval import LegalReference
 from assistant_rh_api.core.pipeline.steps.legal_references import (
     ArticleCitation,
     cited_articles,
+    matches_numbered_article,
     normalize_number,
     number_variants,
     resolve_article,
@@ -31,6 +32,13 @@ def thaw(value: Any) -> Any:
     if isinstance(value, (tuple, list)):
         return [thaw(child) for child in value]
     return value
+
+
+def _other_version_of_requested_article(
+    requests: Sequence[ArticleCitation], number: str, title: str, version: str,
+) -> bool:
+    matching = [citation for citation in requests if matches_numbered_article(citation, number, title)]
+    return bool(matching) and all(citation.identifier and citation.identifier != version for citation in matching)
 
 
 class ContextBuilder:
@@ -60,6 +68,25 @@ class ContextBuilder:
         doc_threshold = self.config.get_doc_entire_threshold()
         max_sections = self.config.get_max_sections()
         refs_budget = self.config.get_legal_refs_budget()
+
+        question_citations = cited_articles(question) if self.article_store is not None and refs_budget > 0 else ()
+        numbered_requests = tuple(citation for citation in question_citations if citation.number and citation.title)
+        if not any(citation.identifier for citation in numbered_requests):
+            numbered_requests = ()
+        if numbered_requests:
+            # A version already found by ordinary retrieval can also be out of scope.
+            sections = tuple(
+                section for section in sections
+                if not (
+                    (version := article_id_from_url(str(section.metadata.get("doc_url") or "")))
+                    and _other_version_of_requested_article(
+                        numbered_requests,
+                        str(section.metadata.get("number") or ""),
+                        str(section.metadata.get("full_title") or section.metadata.get("doc_title") or ""),
+                        version,
+                    )
+                )
+            )
 
         selected: List[ContextItem] = []
         used_ids: Set[str] = set()
@@ -168,7 +195,7 @@ class ContextBuilder:
         legacy_numbers = tuple(dict.fromkeys(str(ref["number"]) for ref in entries if ref.get("number") and not structured_articles(ref)))
         citations: dict[ArticleCitation, ContextItem | None] = {}
         if self.article_store is not None and refs_budget > 0:
-            citations.update(dict.fromkeys(cited_articles(question)))
+            citations.update(dict.fromkeys(question_citations))
             for item in selected:
                 for citation in cited_articles(item.content):
                     citations.setdefault(citation, item)
@@ -179,7 +206,10 @@ class ContextBuilder:
             number for citation in citations if citation.number and not citation.identifier for number in number_variants(citation.number)
         ))
         identifiers = tuple(dict.fromkeys(citation.identifier for citation in citations if citation.identifier))
-        references = await self._load_articles(numbers, identifiers, store_errors)
+        references = tuple(
+            ref for ref in await self._load_articles(numbers, identifiers, store_errors)
+            if not _other_version_of_requested_article(numbered_requests, ref.number, ref.title, article_id_from_url(ref.url))
+        )
         by_number: dict[str, list[LegalReference]] = defaultdict(list)
         for ref in references:
             by_number[normalize_number(ref.number)].append(ref)
@@ -191,7 +221,7 @@ class ContextBuilder:
         legacy_refs = await self._load_references(legacy_numbers, store_errors)
         legacy_by_number: dict[str, list[LegalReference]] = defaultdict(list)
         for ref in legacy_refs:
-            if ref.cid:
+            if ref.cid and not _other_version_of_requested_article(numbered_requests, ref.number, ref.title, article_id_from_url(ref.url)):
                 legacy_by_number[normalize_number(ref.number)].append(ref)
         cid_map = {
             number: self._reference_metadata(matches[0])

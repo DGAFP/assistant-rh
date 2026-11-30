@@ -461,6 +461,84 @@ async def test_request_by_version_preserves_both_versions_of_the_same_article():
     assert [source.doc_ref for source in final_sources(unknown.items)] == [cid]
 
 
+@pytest.mark.parametrize("indexed", [True, False])
+@pytest.mark.parametrize("version_phrase", [
+    "dans la version {}",
+    ", version {}",
+    "({})",
+    "dans sa version https://www.legifrance.gouv.fr/loda/article_lc/{}",
+])
+async def test_explicit_version_blocks_current_version_from_retrieval_and_a_guide(indexed, version_phrase):
+    current_id, previous_id = "LEGIARTI000000000010", "LEGIARTI000000000011"
+    prefix = "https://www.legifrance.gouv.fr/loda/article_lc/"
+    title = "Décret n° 86-83"
+    current = LegalReference("4", current_id, prefix + current_id, title, "Texte actuel.")
+    previous = replace(current, url=prefix + previous_id, text="Texte historique.", in_force=False)
+    retrieved = AggregatedSection(
+        "current", "Version actuelle", current.text, (), 0.9,
+        metadata={"cid": current.cid, "doc_url": current.url, "number": current.number, "full_title": title},
+    )
+    guide = AggregatedSection("guide", "Guide", "Voir l’article 4 du décret n° 86-83.", (), 0.5)
+    store = Content(references=(current, previous) if indexed else (current,))
+    builder = ContextBuilder(ContextBuildConfig(), store, article_store=store)
+
+    question = f"Que disait l’article 4 du décret n° 86-83 {version_phrase.format(previous_id)} ?"
+    result = await builder.build((retrieved, guide), question=question)
+
+    assert [source.url for source in final_sources(result.items) if source.url] == ([previous.url] if indexed else [])
+    assert [item.content for item in result.items] == [guide.markdown, *([previous.text] if indexed else [])]
+
+
+@pytest.mark.parametrize(("right_version", "short_title", "expected"), [
+    (True, False, True),
+    (False, False, False),
+    (True, True, False),
+])
+async def test_dated_citation_keeps_the_supplied_title(right_version, short_title, expected):
+    prefix = "https://www.legifrance.gouv.fr/loda/article_lc/"
+    title = "Arrêté du 27 mai 2011 relatif aux horaires de travail"
+    right = LegalReference("1", "LEGIARTI000000000011", prefix + "LEGIARTI000000000011", title, "Texte attendu.")
+    other = replace(right, url=prefix + "LEGIARTI000000000012", title="Arrêté du 27 mai 2011 relatif aux modalités de recrutement")
+    store = Content(references=(other, right) if right_version else (other,))
+    heading = "Arrêté du 27 mai 2011" if short_title else title
+    result = await ContextBuilder(ContextBuildConfig(), store, article_store=store).build((), question=f"Article 1er de l’{heading}")
+
+    assert [source.url for source in final_sources(result.items)] == ([right.url] if expected else [])
+
+
+@pytest.mark.parametrize("question", [
+    "Article 2 du Code général des impôts, annexe II",
+    "Article 2 du Code général des impôts,annexe II, que prévoit-il ?",
+    "Code général des impôts, annexe II : article 2",
+])
+async def test_citation_preserves_an_annex_after_a_comma(question):
+    prefix = "https://www.legifrance.gouv.fr/codes/article_lc/"
+    code = LegalReference("2", "LEGIARTI000000000013", prefix + "LEGIARTI000000000013", "Code général des impôts", "Texte du code.")
+    annex = replace(code, url=prefix + "LEGIARTI000000000014", title=code.title + ", annexe II", text="Texte de l’annexe.")
+
+    for catalogue, expected in (((code, annex), [annex.url]), ((code,), [])):
+        store = Content(references=catalogue)
+        result = await ContextBuilder(ContextBuildConfig(), store, article_store=store).build((), question=question)
+
+        assert [source.url for source in final_sources(result.items)] == expected
+
+
+
+async def test_numbered_decree_and_its_annex_require_distinct_sources():
+    prefix = "https://www.legifrance.gouv.fr/loda/article_lc/"
+    decree = LegalReference("2", "LEGIARTI000000000013", prefix + "LEGIARTI000000000013", "Décret n° 86-83 du 17 janvier 1986", "Texte du décret.")
+    annex = replace(decree, url=prefix + "LEGIARTI000000000014", title=decree.title + ", annexe II", text="Texte de l’annexe.")
+    store = Content(references=(decree, annex))
+    builder = ContextBuilder(ContextBuildConfig(), store, article_store=store)
+
+    for question, expected_url in (
+        ("Article 2 du décret n° 86-83, annexe II", annex.url),
+        ("Article 2 du décret n° 86-83", decree.url),
+    ):
+        result = await builder.build((), question=question)
+        assert [source.url for source in final_sources(result.items)] == [expected_url]
+
+
 async def test_article_replaces_lowest_ranked_section_when_the_context_is_full():
     url = "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000000000014"
     article = LegalReference("L332-4", "LEGIARTI000000000004", url, "Code général de la fonction publique", "Texte de l’article.")

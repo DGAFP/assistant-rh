@@ -20,13 +20,16 @@ pytestmark = pytest.mark.anyio
 
 
 @pytest.mark.parametrize("streaming", [False, True])
-@pytest.mark.parametrize("citation", ["guide", "current", "historical", "compare", "ambiguous"])
+@pytest.mark.parametrize("citation", ["guide", "current", "historical", "unindexed_version", "compare", "ambiguous", "dated", "annex"])
 async def test_exact_legifrance_source_is_persisted_and_returned(repository_db, monkeypatch, citation, streaming):
     article = "LEGIARTI000000000010"
     old_article = "JORFARTI000000000011"
     other_article = "LEGIARTI000000000012"
     code_url = "https://www.legifrance.gouv.fr/loda/article_lc/"
     old_url = "https://www.legifrance.gouv.fr/jorf/article_jo/" + old_article
+    dated_article = "LEGIARTI000000000020"
+    annex_article = "LEGIARTI000000000022"
+    annex_url = f"https://www.legifrance.gouv.fr/codes/article_lc/{annex_article}"
     async with repository_db.transaction() as connection:
         await connection.execute(
             """
@@ -43,6 +46,22 @@ async def test_exact_legifrance_source_is_persisted_and_returned(repository_db, 
             """,
             (code_url + article, old_url, code_url + other_article, code_url + "LEGIARTI000000000013"),
         )
+        if citation in ("dated", "annex"):
+            await connection.execute(
+                """
+                INSERT INTO public.rag_chunks_dgafp (chunk_id, chunk_text, number, cid, url, full_title, status)
+                VALUES
+                    ('dated', 'Texte demandé', '1', %s, %s, 'Arrêté du 27 mai 2011 relatif aux horaires de travail', 'VIGUEUR'),
+                    ('same-date', 'Autre texte', '1', 'LEGIARTI000000000021', %s,
+                     'Arrêté du 27 mai 2011 relatif aux modalités de recrutement', 'VIGUEUR'),
+                    ('annex', 'Texte de l’annexe', '2', %s, %s, 'Code général des impôts, annexe II', 'VIGUEUR'),
+                    ('main-code', 'Texte du code', '2', 'LEGIARTI000000000023', %s, 'Code général des impôts', 'VIGUEUR')
+                """,
+                (
+                    dated_article, code_url + dated_article, code_url + "LEGIARTI000000000021",
+                    annex_article, annex_url, "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000000000023",
+                ),
+            )
         if citation == "ambiguous":
             await connection.execute(
                 """
@@ -72,9 +91,12 @@ async def test_exact_legifrance_source_is_persisted_and_returned(repository_db, 
     question, expected_public = {
         "guide": ("Quelle est la règle ?", [(other_article, code_url + other_article)]),
         "current": ("Que prévoit l’article 4 bis du décret n° 86‑83 ?", [(article, code_url + article)]),
-        "historical": (f"Que dit la version {old_article} ?", [(old_article, old_url)]),
+        "historical": (f"Article 4 bis du décret n° 86‑83 dans la version {old_article} ?", [(old_article, old_url)]),
+        "unindexed_version": ("Article 4 bis du décret n° 86‑83 dans la version LEGIARTI000000000015 ?", []),
         "compare": (f"Comparez {article} et {old_article}.", [(article, code_url + article), (old_article, old_url)]),
         "ambiguous": ("Que prévoit l’article 4 bis du décret n° 86‑83 ?", []),
+        "dated": ("Article 1er de l’arrêté du 27 mai 2011 relatif aux horaires de travail", [(dated_article, code_url + dated_article)]),
+        "annex": ("Article 2 du Code général des impôts, annexe II", [(annex_article, annex_url)]),
     }[citation]
     auth = service()
     issued = await auth.login("beta", "password", "local")

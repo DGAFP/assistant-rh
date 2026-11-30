@@ -15,16 +15,22 @@ _NUMBER = rf"\b(?:{_CODE_PREFIX})?\d+(?:[ \t]*[-.][ \t]*\d+)*"
 _NUMBER += r"(?:er|[ \t]*(?:bis|ter|quater|quinquies|sexies|septies|octies|nonies|decies|(?-i:[A-Z])))?\b"
 _NUMBERS = rf"{_NUMBER}(?:(?:[ \t]*,[ \t]*|[ \t]+(?:et|ou)[ \t]+)(?:{_LABEL})?{_NUMBER})*"
 _ARTICLE_NUMBERS = rf"(?:{_LABEL}|(?={_CODE_PREFIX})){_NUMBERS}"
-# Stop at sentence punctuation while retaining the abbreviation "n." in text numbers.
-_TITLE_WORDS = r"(?:\bn\.(?=\s*\d)|[^\n.,:;!?()])+?"
+_ARTICLE_ID = rf"\b{ARTICLE_ID_PATTERN}\b"
+_ANNEX = r",[ \t]*(?=annexes?\b)"
+# Keep qualifiers that identify the text, even when set off by a comma.
+_TITLE_WORDS = rf"(?:\bn\.(?=\s*\d)|{_ANNEX}|[^\n.,:;!?()])+?"
+_VERSION_LABEL = r"(?:(?:dans[ \t]+(?:la|sa)|en)[ \t]+)?\bversion(?:[ \t]*:[ \t]*|[ \t]+)"
+_VERSION_PREFIX = rf"[ \t]*(?:(?:,[ \t]*)?(?:\([ \t]*)?{_VERSION_LABEL}|\([ \t]*)"
+_VERSION_URL_PREFIX = r"(?:https://(?:www\.)?legifrance\.gouv\.fr(?::443)?/(?:[a-z_]+/)*)?"
+_LINKED_VERSION = re.compile(rf"{_VERSION_PREFIX}{_VERSION_URL_PREFIX}(?P<identifier>{_ARTICLE_ID})", re.I)
 _TITLE_END = (
-    r"(?=$|[\n.,:;!?()]|\s+(?:et\s+(?:l[' ]|les?\s+)?articles?"
+    rf"(?=$|{_LINKED_VERSION.pattern}|(?!{_ANNEX})[\n.,:;!?()]|\s+(?:et\s+(?:l[' ]|les?\s+)?articles?"
     r"|prevoi(?:t|ent)|dispos(?:e|ent)|precis(?:e|ent)|fix(?:e|ent)|s'appliqu(?:e|ent))\b)"
 )
 _TEXT_CONNECTOR = r"(?:du|de la|de l'|d')"
 _AFTER_ARTICLE = re.compile(
     rf"(?P<numbers>{_ARTICLE_NUMBERS})[ \t]*(?:{_TEXT_CONNECTOR}[ \t]*|\([ \t]*)"
-    rf"(?P<title>{_TEXT_KIND}(?:{_TITLE_WORDS})?){_TITLE_END}",
+    rf"(?P<title>{_TEXT_KIND}(?:{_TITLE_WORDS})??){_TITLE_END}",
     re.I,
 )
 _BEFORE_ARTICLE = re.compile(
@@ -69,7 +75,8 @@ def number_variants(number: str) -> tuple[str, ...]:
 
 def cited_articles(text: str) -> tuple[ArticleCitation, ...]:
     clean = fold_legal_text(text, lowercase=False).replace("’", "'").replace("**", "")
-    citations = [ArticleCitation(identifier=identifier.upper()) for identifier in re.findall(rf"\b{ARTICLE_ID_PATTERN}\b", clean, re.I)]
+    citations: list[ArticleCitation] = []
+    bound_identifiers: set[int] = set()
     after = tuple(_AFTER_ARTICLE.finditer(clean))
     after_ends = {match.end("numbers") for match in after}
     before = (
@@ -79,11 +86,20 @@ def cited_articles(text: str) -> tuple[ArticleCitation, ...]:
     )
     for matches, title_first in ((after, False), (before, True)):
         for match in matches:
+            identifier = ""
+            if version := _LINKED_VERSION.match(clean, match.end()):
+                identifier = version["identifier"].upper()
+                bound_identifiers.add(version.start("identifier"))
             citations.extend(
-                ArticleCitation(normalize_number(number), match["title"], title_first=title_first)
+                ArticleCitation(normalize_number(number), match["title"], identifier, title_first)
                 for number in re.findall(_NUMBER, match["numbers"], re.I)
             )
-    return tuple(dict.fromkeys(citations))
+    citations.extend(
+        ArticleCitation(identifier=match[0].upper())
+        for match in re.finditer(_ARTICLE_ID, clean, re.I)
+        if match.start() not in bound_identifiers
+    )
+    return tuple(dict.fromkeys(sorted(citations, key=lambda citation: not citation.identifier)))
 
 
 def structured_articles(reference: dict) -> tuple[ArticleCitation, ...]:
@@ -95,30 +111,47 @@ def structured_articles(reference: dict) -> tuple[ArticleCitation, ...]:
     cid = str(reference.get("cid") or "").upper()
     if not identifier and re.fullmatch(ARTICLE_ID_PATTERN, cid):
         identifier = cid
-    if identifier or (number and title):
-        return (ArticleCitation(number, title, identifier),)
+    if identifier:
+        return (ArticleCitation(number, identifier=identifier),)
+    if number and title:
+        return (ArticleCitation(number, title),)
     return cited_articles(f"{title}: {reference.get('complement') or ''}")
 
 
 def _normalized_title(title: str) -> str:
-    return " ".join(fold_legal_text(title).replace("’", "'").split()).strip(" ,.:()")
+    normalized = " ".join(fold_legal_text(title).replace("’", "'").split()).strip(" ,.:()")
+    return re.sub(r"[ \t]*,[ \t]*", ", ", normalized)
 
 
-def _title_key(title: str) -> str:
-    if re.match(r"^cgfp\b", title):
-        return "code general de la fonction publique"
-    if match := _TEXT_NUMBER.match(title):
-        return f"{match[1]} {match[2]}"
-    if match := _TEXT_DATE.match(title):
-        return match[1]
-    return title
+def _matches_title(citation: ArticleCitation, title: str) -> bool:
+    supplied = _normalized_title(citation.title)
+    expected = _normalized_title(title)
+    supplied = "code general de la fonction publique" if supplied == "cgfp" else supplied
+    expected = "code general de la fonction publique" if expected == "cgfp" else expected
+    if not supplied or not expected:
+        return False
+    supplied, *supplied_annex = re.split(r", (?=annexes?\b)", supplied, maxsplit=1)
+    expected, *expected_annex = re.split(r", (?=annexes?\b)", expected, maxsplit=1)
+    if supplied_annex != expected_annex:
+        return False
+    if supplied == expected:
+        return True
+
+    text_number = (_TEXT_NUMBER.fullmatch if citation.title_first else _TEXT_NUMBER.match)(supplied)
+    if text_number and (expected_number := _TEXT_NUMBER.match(expected)):
+        return text_number.groups() == expected_number.groups()
+
+    # A date is only a fallback when the citation itself supplies no fuller title.
+    date = _TEXT_DATE.fullmatch(supplied)
+    return bool(date and (expected_date := _TEXT_DATE.match(expected)) and date[1] == expected_date[1])
+
+
+def matches_numbered_article(citation: ArticleCitation, number: str, title: str) -> bool:
+    return citation.number == normalize_number(number) and _matches_title(citation, title)
 
 
 def resolve_article(citation: ArticleCitation, candidates: Sequence[LegalReference]) -> LegalReference | None:
     matches: dict[str, LegalReference] = {}
-    supplied = _normalized_title(citation.title)
-    supplied_key = _title_key(supplied)
-    qualified_title = not citation.title_first or bool(_TEXT_NUMBER.fullmatch(supplied) or _TEXT_DATE.fullmatch(supplied)) or supplied == "cgfp"
     for article in candidates:
         version = article_id_from_url(article.url)
         if not version or (citation.number and normalize_number(article.number) != citation.number):
@@ -126,10 +159,9 @@ def resolve_article(citation: ArticleCitation, candidates: Sequence[LegalReferen
         if citation.identifier:
             if citation.identifier != version:
                 continue
-        else:
-            expected = _normalized_title(article.title)
-            title_matches = supplied == expected or (qualified_title and supplied_key == _title_key(expected))
-            if not article.in_force or not supplied or not title_matches:
-                continue
+        elif not article.in_force or not citation.title:
+            continue
+        if citation.title and not _matches_title(citation, article.title):
+            continue
         matches.setdefault(version, article)
     return next(iter(matches.values())) if len(matches) == 1 else None
