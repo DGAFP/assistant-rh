@@ -53,8 +53,6 @@ class ContextBuilder:
 
     async def build(self, sections: Sequence[AggregatedSection], *, ministry: str | None = None, question: str = "") -> ContextBuildResult:
         sections = tuple(sections)
-        if not sections:
-            return ContextBuildResult((), {}, ContextBuildDiagnostics(token_budget=self.config.get_token_budget()))
         store_errors: list[str] = []
 
         budget = self.config.get_token_budget()

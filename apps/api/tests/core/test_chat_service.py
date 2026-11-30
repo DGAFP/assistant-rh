@@ -47,7 +47,8 @@ async def test_real_pipeline_all_stages_are_persisted_before_return():
 
 
 @pytest.mark.parametrize("stream", [False, True])
-async def test_chat_persists_the_exact_cgfp_article_as_a_public_source(monkeypatch, stream):
+@pytest.mark.parametrize("empty_retrieval", [False, True])
+async def test_chat_persists_the_exact_cgfp_article_as_a_public_source(monkeypatch, stream, empty_retrieval):
     cid = "LEGIARTI000000000004"
     url = "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000000000014"
 
@@ -57,6 +58,7 @@ async def test_chat_persists_the_exact_cgfp_article_as_a_public_source(monkeypat
 
     monkeypatch.setattr(Content, "find", find)
     runtime = Runtime()
+    runtime.search.empty = empty_retrieval
     request = ChatInput("assistant-rh", "Que prévoit l’article L. 332‑4 du CGFP ?")
     run, result = await runtime.service.complete(request, await auth(), stream=stream)
 
