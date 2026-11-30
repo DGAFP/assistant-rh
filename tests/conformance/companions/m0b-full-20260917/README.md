@@ -57,6 +57,12 @@ fusion et la limite finale. SQL, paramètres et lignes brutes sont conservés.
 Les résultats attendus viennent séparément des retours des étapes héritées.
 Aucune entrée de recherche n'est reconstruite depuis les chunks attendus.
 
+L’archive M0b précède la recherche exacte des versions Légifrance. Son rejeu
+garde les entrées et les comparaisons historiques. Les captures privées
+m2-frozen-api-v2 enregistrent aussi les appels au catalogue d’articles et les
+vérifient au rejeu. Les parcours API synthétiques couvrent la nouvelle recherche
+sur PostgreSQL, ainsi que les sources persistées en JSON et en SSE.
+
 Le replay appelle `bootstrap.create_chat_service`, puis le vrai `ChatService`
 et les six étapes de `Pipeline`. Seuls les ports externes sont remplacés par
 leurs réponses enregistrées ; horloge, identifiants, authentification et

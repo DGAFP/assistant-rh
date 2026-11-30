@@ -51,17 +51,17 @@ async def test_chat_persists_the_exact_cgfp_article_as_a_public_source(monkeypat
     cid = "LEGIARTI000000000004"
     url = "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000000000014"
 
-    async def references(self, numbers, *, identifiers):
+    async def find(self, numbers, *, identifiers=()):
         assert numbers[0] == "L332-4" and not identifiers
         return (LegalReference("L332-4", cid, url, "Code général de la fonction publique", "Texte officiel de l’article."),)
 
-    monkeypatch.setattr(Content, "references", references)
+    monkeypatch.setattr(Content, "find", find)
     runtime = Runtime()
     request = ChatInput("assistant-rh", "Que prévoit l’article L. 332‑4 du CGFP ?")
     run, result = await runtime.service.complete(request, await auth(), stream=stream)
 
     assert result.items[-1].content == "Texte officiel de l’article."
-    assert run.sources[-1].doc_ref == cid and run.sources[-1].access == "public"
+    assert run.sources[-1].doc_ref == url.rsplit("/", 1)[-1] and run.sources[-1].access == "public"
     assert run.sources[-1].url == url and url in run.answer
     assert runtime.runs.rows[run.turn_id] is run
 

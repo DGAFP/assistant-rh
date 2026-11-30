@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 from assistant_rh_api.core.models.retrieval import SearchRequest
-from assistant_rh_api.db.content_store import TABLES, ContentStore
+from assistant_rh_api.db.content_store import TABLES, ContentStore, LegalArticleStore
 from assistant_rh_api.db.search_store import SearchStore
 from psycopg import sql
 
@@ -68,7 +68,8 @@ async def test_content_present_absent_dedup_order_and_legal_refs(corpus):
         )
     refs = await store.references(("1", "1", "absent"))
     assert len(refs) == 1 and refs[0].cid == "CID"
-    assert refs[0].text == "Congés annuels\n\nCongés annuels"
+    articles = await LegalArticleStore(corpus).find(("1",))
+    assert len(articles) == 1 and articles[0].text == "Congés annuels\n\nCongés annuels"
     chunks = await store.chunks("service_public", ("b", "a", "absent", "a"))
     assert [c.chunk_id for c in chunks] == ["a", "b"]
     assert all(c.section_id == SEC1 for c in chunks)
@@ -92,14 +93,14 @@ async def test_legal_reference_lookup_accepts_version_ids_and_provides_validity(
             """,
             (current, former),
         )
-    store = ContentStore(repository_db)
+    store = LegalArticleStore(repository_db)
 
-    assert [ref.in_force for ref in await store.references(("4 bis",))] == [True, False]
+    assert [ref.in_force for ref in await store.find(("4 bis",))] == [True, False]
     records = []
-    official = await RecordedStore("content", store, records).references((), identifiers=(former,))
+    official = await RecordedStore("articles", store, records).find((), identifiers=(former,))
     assert len(official) == 1 and official[0].text == "Texte abrogé"
     tape = Tape(records)
-    assert await ReplayStore("content", tape).references((), identifiers=(former,)) == official
+    assert await ReplayStore("articles", tape).find((), identifiers=(former,)) == official
     tape.assert_consumed()
 
 

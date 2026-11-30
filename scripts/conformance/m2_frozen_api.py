@@ -95,6 +95,7 @@ async def capture_case(row, database, client, environment, today):
     snapshot = {}
     store_types = {
         "ContentStore": "content",
+        "LegalArticleStore": "articles",
         "PromptStore": "prompts",
         "AcronymStore": "acronyms",
         "PackagedPromptStore": "packaged",
@@ -127,7 +128,7 @@ async def capture_case(row, database, client, environment, today):
         run, result = await service.complete(request, auth)
     require(len(persisted) == 1 and persisted[0] == run and run.status == "completed", "Expected one in-memory capture")
     return {
-        "schema": "m2-frozen-api-v1",
+        "schema": "m2-frozen-api-v2",
         "retrieval_boundary": "retriever_output",
         "fixture": {"id": f"q{row['id']}", "query": row["question"]},
         "today": today,
@@ -189,7 +190,7 @@ async def replay(path, expected_count, sha256):
         for line in stream:
             case = json.loads(line)
             case_id = case["fixture"]["id"]
-            require(case["schema"] == "m2-frozen-api-v1" and case_id not in seen, "Invalid capture inventory")
+            require(case["schema"] in ("m2-frozen-api-v1", "m2-frozen-api-v2") and case_id not in seen, "Invalid capture inventory")
             seen.add(case_id)
             direct = await replay_candidate(case)
             via_http = await replay_candidate(case, complete=complete_over_http)

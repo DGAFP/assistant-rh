@@ -130,7 +130,10 @@ class Content:
     async def documents(self, ids, *, ministry=None):
         return ()
 
-    async def references(self, numbers, *, identifiers=()):
+    async def references(self, numbers):
+        return ()
+
+    async def find(self, numbers, *, identifiers=()):
         return ()
 
 
@@ -180,7 +183,7 @@ class Runtime:
                 Retriever(self.search, {"albert": Embeddings()}, tuple(t.source for t in search_catalog())),
                 SectionAggregator(settings.aggregation, content, Reranker()),
                 ContextSelector(settings.selector, prompts, prompts, self.llm),
-                ContextBuilder(settings.context, content),
+                ContextBuilder(settings.context, content, article_store=content),
                 Generator(settings.generation, prompts, prompts, self.llm),
             )
             self.pipelines.append(pipeline)

@@ -53,12 +53,17 @@ class Content:
         await asyncio.sleep(0)
         return tuple(row for row in self.document_rows if row.doc_id in ids)
 
-    async def references(self, numbers, *, identifiers=()):
+    async def references(self, numbers):
         self.calls.append(("references", numbers))
+        await asyncio.sleep(0)
+        return tuple(row for row in self.reference_rows if row.number in numbers)
+
+    async def find(self, numbers, *, identifiers=()):
+        self.calls.append(("articles", numbers))
         await asyncio.sleep(0)
         return tuple(
             row for row in self.reference_rows
-            if row.number in numbers or row.cid in identifiers or row.url.rstrip("/").rsplit("/", 1)[-1] in identifiers
+            if row.number in numbers or row.url.rstrip("/").rsplit("/", 1)[-1] in identifiers
         )
 
     async def chunks(self, source, ids):
@@ -351,6 +356,7 @@ async def test_primary_references_get_budget_before_higher_scored_triangulation(
     ("question", "markdown"),
     [
         ("Quel texte appliquer ?", "Selon les articles **L. 332‑2 et L. 332‑4 du CGFP**, voici la règle."),
+        ("Quel texte appliquer ?", "Les articles L. 332‑2 et L. 332‑4 du CGFP prévoient cette règle."),
         ("Que prévoit l’article L.332-4 du code général de la fonction publique ?", "Voir le guide."),
     ],
 )
@@ -362,10 +368,10 @@ async def test_cgfp_article_is_served_from_a_qualified_citation(question, markdo
     store = Content(references=(expected, other))
     section = AggregatedSection("guide", "Guide", markdown, (), 0.5, publisher="MATTE", metadata={"doc_short_id": "guide"})
 
-    result = await ContextBuilder(ContextBuildConfig(), store).build((section,), question=question)
+    result = await ContextBuilder(ContextBuildConfig(), store, article_store=store).build((section,), question=question)
 
     assert result.items[1].content == expected.text
-    assert [source.doc_ref for source in final_sources(result.items)] == ["guide", cid]
+    assert [source.doc_ref for source in final_sources(result.items)] == ["guide", url.rsplit("/", 1)[-1]]
     assert final_sources(result.items)[1].url == url
     assert result.diagnostics.reference_tokens == result.items[1].token_estimate
 
@@ -386,7 +392,8 @@ async def test_cgfp_articles_require_an_unambiguous_public_reference_within_budg
     references = (ref, replace(ref, cid="LEGIARTI000000000005", url=url.replace("004", "005"))) if duplicate else (ref,)
     section = AggregatedSection("guide", "Guide", markdown, (), 0.5)
 
-    result = await ContextBuilder(ContextBuildConfig(legal_refs_budget=refs_budget), Content(references=references)).build((section,))
+    store = Content(references=references)
+    result = await ContextBuilder(ContextBuildConfig(legal_refs_budget=refs_budget), store, article_store=store).build((section,))
 
     assert [item.content for item in result.items] == [markdown]
 
@@ -401,9 +408,10 @@ async def test_legal_citations_distinguish_texts_with_the_same_article_number():
         metadata={"doc_short_id": "guide"},
     )
 
-    result = await ContextBuilder(ContextBuildConfig(), Content(references=(historical, other_decree, decree))).build((section,))
+    store = Content(references=(historical, other_decree, decree))
+    result = await ContextBuilder(ContextBuildConfig(), store, article_store=store).build((section,))
 
-    assert [source.doc_ref for source in final_sources(result.items)] == ["guide", decree.cid, other_decree.cid]
+    assert [source.doc_ref for source in final_sources(result.items)] == ["guide", decree.url.rsplit("/", 1)[-1], other_decree.url.rsplit("/", 1)[-1]]
 
 
 async def test_legal_citation_uses_the_explicit_text_after_the_article():
@@ -413,9 +421,60 @@ async def test_legal_citation_uses_the_explicit_text_after_the_article():
     markdown = "Décret n° 86-83 : 4 jours au maximum. Le décret n° 86-83 et l’article 4 du décret n° 2024-678 s’appliquent."
     section = AggregatedSection("guide", "Guide", markdown, (), 0.5, metadata={"doc_short_id": "guide"})
 
-    result = await ContextBuilder(ContextBuildConfig(), Content(references=(article, other))).build((section,))
+    store = Content(references=(article, other))
+    result = await ContextBuilder(ContextBuildConfig(), store, article_store=store).build((section,))
 
     assert [source.doc_ref for source in final_sources(result.items)] == ["guide", other.cid]
+
+
+@pytest.mark.parametrize("markdown", [
+    "Le décret n° 86-83 est cité en annexe. Article 4 du contrat.",
+    "Décret n° 86-83, article 4 du contrat.",
+    "Le décret n° 86-83 renvoie au contrat : article 4.",
+    "Le décret n° 86-83 renvoie au contrat. Son article 4 fixe le préavis.",
+    "Article 4 du décret n° 86-83-1.",
+])
+async def test_article_is_not_attributed_to_a_nearby_or_similarly_numbered_text(markdown):
+    article = LegalReference("4", "LEGIARTI000000000010", "https://www.legifrance.gouv.fr/loda/article_lc/LEGIARTI000000000010",
+                             "Décret n° 86-83", "Texte du décret.")
+    section = AggregatedSection("guide", "Guide", markdown, (), 0.5)
+
+    store = Content(references=(article,))
+    result = await ContextBuilder(ContextBuildConfig(), store, article_store=store).build((section,))
+
+    assert [item.content for item in result.items] == [markdown]
+
+
+async def test_request_by_version_preserves_both_versions_of_the_same_article():
+    cid, current_id, previous_id = "LEGIARTI000000000001", "LEGIARTI000000000010", "LEGIARTI000000000011"
+    prefix = "https://www.legifrance.gouv.fr/loda/article_lc/"
+    current = AggregatedSection("current", "Version actuelle", "Texte actuel.", (), 0.9,
+                                metadata={"cid": cid, "doc_url": prefix + current_id})
+    previous = LegalReference("4", cid, prefix + previous_id, "Décret n° 86-83", "Texte historique.", False)
+    store = Content(references=(previous,))
+    builder = ContextBuilder(ContextBuildConfig(), store, article_store=store)
+
+    result = await builder.build((current,), question=f"Que dit {previous_id} ?")
+    unknown = await builder.build((current,), question=f"Que dit {cid} ?")
+
+    assert [source.doc_ref for source in final_sources(result.items)] == [cid, previous_id]
+    assert [source.doc_ref for source in final_sources(unknown.items)] == [cid]
+
+
+async def test_article_replaces_lowest_ranked_section_when_the_context_is_full():
+    url = "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000000000014"
+    article = LegalReference("L332-4", "LEGIARTI000000000004", url, "Code général de la fonction publique", "Texte de l’article.")
+    config = ContextBuildConfig()
+    guides = tuple(AggregatedSection(str(n), "Guide", "Extrait.", (), 1 / (n + 1)) for n in range(config.max_sections))
+    citing_guide = replace(guides[-1], markdown="Selon l’article L. 332-4 du CGFP, le contrat est écrit.")
+    store = Content(references=(article,))
+    builder = ContextBuilder(config, store, article_store=store)
+
+    result = await builder.build((*guides[:-1], citing_guide))
+
+    assert len(result.items) == config.max_sections
+    assert [item.section_id for item in result.items[-3:]] == [guides[-3].section_id, citing_guide.section_id, None]
+    assert final_sources(result.items)[-1].url == url
 
 
 async def test_structured_citation_does_not_resolve_to_a_different_named_text():
@@ -424,7 +483,8 @@ async def test_structured_citation_does_not_resolve_to_a_different_named_text():
     refs = ({"number": "4", "decret_number": "2024-678"},)
     section = AggregatedSection("guide", "Guide", "Texte de la fiche.", (), 0.5, references_juridiques=refs)
 
-    result = await ContextBuilder(ContextBuildConfig(), Content(references=(article,))).build((section,))
+    store = Content(references=(article,))
+    result = await ContextBuilder(ContextBuildConfig(), store, article_store=store).build((section,))
 
     assert len(result.items) == 1 and result.items[0].references_juridiques == refs
 
@@ -449,7 +509,8 @@ async def test_legal_article_formats(question, references, number, title, identi
     ref = LegalReference(number, "LEGIARTI000000001000", url, title, "Texte officiel de l’article.", not identifier.startswith("JORFARTI"))
     section = AggregatedSection("guide", "Guide", "Texte de la fiche.", (), 0.5, references_juridiques=references)
 
-    result = await ContextBuilder(ContextBuildConfig(), Content(references=(ref,))).build((section,), question=question)
+    store = Content(references=(ref,))
+    result = await ContextBuilder(ContextBuildConfig(), store, article_store=store).build((section,), question=question)
 
     assert [source.url for source in final_sources(result.items) if source.access == "public"] == [url]
 

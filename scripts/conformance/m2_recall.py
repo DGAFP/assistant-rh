@@ -62,7 +62,7 @@ def scored_cases(archive, panel, aliases):
             case_id = int(case["fixture"]["id"].removeprefix("q"))
             row = panel[case_id]
             if (
-                case["schema"] != "m2-frozen-api-v1"
+                case["schema"] not in ("m2-frozen-api-v1", "m2-frozen-api-v2")
                 or case_id in seen
                 or case["fixture"]["query"] != row["question"]
                 or case["api"]["model"] != row["model"]

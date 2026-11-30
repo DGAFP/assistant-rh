@@ -15,7 +15,7 @@ from assistant_rh_api.core.pipeline.steps.generator import Generator
 from assistant_rh_api.core.pipeline.steps.query_processor import QueryProcessor
 from assistant_rh_api.core.pipeline.steps.retrieval import Retriever
 from assistant_rh_api.core.rag_configuration import RAGConfigurationService
-from assistant_rh_api.db.content_store import ContentStore
+from assistant_rh_api.db.content_store import ContentStore, LegalArticleStore
 from assistant_rh_api.db.pool import Database
 from assistant_rh_api.db.run_store import ChatRunStore
 from assistant_rh_api.db.search_catalog import search_catalog
@@ -44,6 +44,7 @@ def create_chat_service(
     catalogue = search_catalog()
     search = SearchStore(database, catalogue)
     content = ContentStore(database)
+    articles = LegalArticleStore(database)
     prompts = PromptStore(database)
     acronyms = AcronymStore(database)
     packaged = PackagedPromptStore()
@@ -86,7 +87,7 @@ def create_chat_service(
             retriever=Retriever(search=search, embeddings=embeddings, sources=tuple(table.source for table in catalogue)),
             aggregator=SectionAggregator(config=config.aggregation, content_store=content, reranker=reranker),
             selector=ContextSelector(config=config.selector, prompts=prompts, packaged_prompts=packaged, llm=selector_llm),
-            builder=ContextBuilder(config=config.context, content_store=content),
+            builder=ContextBuilder(config=config.context, content_store=content, article_store=articles),
             generator=Generator(config=config.generation, prompts=prompts, packaged_prompts=packaged, llm=generator_llm),
         )
 

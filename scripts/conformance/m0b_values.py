@@ -219,7 +219,7 @@ def decode(operation, value):
         return tuple(Section(**{**row, "document": Document(**row["document"]) if row["document"] else None}) for row in value)
     if operation == "content.documents":
         return tuple(Document(**row) for row in value)
-    if operation == "content.references":
+    if operation in ("content.references", "articles.find"):
         return tuple(LegalReference(**row) for row in value)
     if operation == "retriever.retrieve":
         from assistant_rh_api.core.models.inference import Attempt, Embedding

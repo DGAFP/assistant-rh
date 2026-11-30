@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 
 import pytest
-from assistant_rh_api.db.content_store import ContentStore
+from assistant_rh_api.db.content_store import LegalArticleStore
 from assistant_rh_api.db.run_store import ChatRunStore
 from assistant_rh_api.handlers.app import create_app
 from assistant_rh_api.handlers.chat_stream import StreamSettings
@@ -20,7 +20,7 @@ pytestmark = pytest.mark.anyio
 
 
 @pytest.mark.parametrize("streaming", [False, True])
-@pytest.mark.parametrize("citation", ["guide", "current", "historical", "ambiguous"])
+@pytest.mark.parametrize("citation", ["guide", "current", "historical", "compare", "ambiguous"])
 async def test_exact_legifrance_source_is_persisted_and_returned(repository_db, monkeypatch, citation, streaming):
     article = "LEGIARTI000000000010"
     old_article = "JORFARTI000000000011"
@@ -53,13 +53,13 @@ async def test_exact_legifrance_source_is_persisted_and_returned(repository_db, 
                 (code_url + "LEGIARTI000000000014",),
             )
 
-    catalogue = ContentStore(repository_db)
+    catalogue = LegalArticleStore(repository_db)
     store = ChatRunStore(repository_db)
 
-    async def references(self, numbers, *, identifiers=()):
-        return await catalogue.references(numbers, identifiers=identifiers)
+    async def find(self, numbers, *, identifiers=()):
+        return await catalogue.find(numbers, identifiers=identifiers)
 
-    monkeypatch.setattr(Content, "references", references)
+    monkeypatch.setattr(Content, "find", find)
     runtime = Runtime(runs=store)
     if citation == "guide":
         search = runtime.search.search
@@ -69,11 +69,12 @@ async def test_exact_legifrance_source_is_persisted_and_returned(repository_db, 
 
         monkeypatch.setattr(runtime.search, "search", search_with_citation)
 
-    question, expected_url, expected_ref = {
-        "guide": ("Quelle est la règle ?", code_url + other_article, "LEGIARTI000000000002"),
-        "current": ("Que prévoit l’article 4 bis du décret n° 86‑83 ?", code_url + article, "LEGIARTI000000000001"),
-        "historical": (f"Que dit la version {old_article} ?", old_url, "LEGIARTI000000000001"),
-        "ambiguous": ("Que prévoit l’article 4 bis du décret n° 86‑83 ?", None, None),
+    question, expected_public = {
+        "guide": ("Quelle est la règle ?", [(other_article, code_url + other_article)]),
+        "current": ("Que prévoit l’article 4 bis du décret n° 86‑83 ?", [(article, code_url + article)]),
+        "historical": (f"Que dit la version {old_article} ?", [(old_article, old_url)]),
+        "compare": (f"Comparez {article} et {old_article}.", [(article, code_url + article), (old_article, old_url)]),
+        "ambiguous": ("Que prévoit l’article 4 bis du décret n° 86‑83 ?", []),
     }[citation]
     auth = service()
     issued = await auth.login("beta", "password", "local")
@@ -86,7 +87,6 @@ async def test_exact_legifrance_source_is_persisted_and_returned(repository_db, 
         payload = json.loads(body.removeprefix(b"data: "))
         extension = payload["x_assistant_rh"]
         assert extension["sources"][0]["doc_ref"] == "guide-matte"
-        expected_public = [] if expected_url is None else [(expected_ref, expected_url)]
         public = [(source["doc_ref"], source["url"]) for source in extension["sources"] if source["access"] == "public"]
         assert public == expected_public
         run = await store.get(extension["turn_id"])
@@ -101,7 +101,7 @@ async def test_exact_legifrance_source_is_persisted_and_returned(repository_db, 
         await exchange.finish()
         assert exchange.messages[0]["status"] == 200 and len(committed) == 1
         assert (b"[DONE]" in exchange.body) is streaming
-        if expected_url:
+        for _, expected_url in expected_public:
             assert expected_url.encode() in exchange.body
     finally:
         await app.state.stream_workers.aclose()

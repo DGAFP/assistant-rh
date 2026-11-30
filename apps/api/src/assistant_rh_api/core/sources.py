@@ -20,6 +20,12 @@ _ANSWER_URL = re.compile(
 _ANSWER_BOUNDARY = re.compile(r"""[\s<>"'`]""")
 
 
+ARTICLE_ID_PATTERN = r"(?:LEGIARTI|JORFARTI)[0-9]{12}"
+_LEGIFRANCE_HOSTS = ("www.legifrance.gouv.fr", "legifrance.gouv.fr")
+_ARTICLE_ROUTES = ("codes/article_lc", "loda/article_lc", "jorf/article_jo", "codes/id", "loda/id", "jorf/id")
+_ARTICLE_PATH = re.compile(rf"/(?:{'|'.join(_ARTICLE_ROUTES)})/({ARTICLE_ID_PATTERN})/?")
+
+
 class AnswerStream:
     """Apply answer policy before delivery, retaining unfinished URLs/source markers.
 
@@ -100,10 +106,28 @@ def public_source_url(raw_url: str) -> str:
     return raw_url if public else ""
 
 
+def article_id_from_url(url: str) -> str:
+    target = urlsplit(public_source_url(url))
+    if target.hostname in _LEGIFRANCE_HOSTS and (match := _ARTICLE_PATH.fullmatch(target.path)):
+        return match[1]
+    return ""
+
+
+def article_urls(identifiers: tuple[str, ...]) -> list[str]:
+    return [
+        f"https://{host}/{route}/{identifier}{ending}"
+        for identifier in identifiers
+        for host in _LEGIFRANCE_HOSTS
+        for route in _ARTICLE_ROUTES
+        for ending in ("", "/")
+    ]
+
+
 def final_sources(items: tuple[ContextItem, ...]) -> tuple[RunSource, ...]:
     """Only served context grants source authority; internal URLs never escape."""
     sources: list[RunSource] = []
     seen: set[str] = set()
+    seen_versions: set[str] = set()
     for item in items:
         metadata = item.metadata
         raw_document_id = str(metadata.get("doc_id") or "")
@@ -115,7 +139,7 @@ def final_sources(items: tuple[ContextItem, ...]) -> tuple[RunSource, ...]:
         hostname = urlsplit(public_url).hostname
         publisher = item.publisher or ""
         title = item.document_title or str(metadata.get("full_title") or metadata.get("title") or item.heading or "Document")
-        if hostname in {"www.legifrance.gouv.fr", "legifrance.gouv.fr"}:
+        if hostname in _LEGIFRANCE_HOSTS:
             publisher = "Légifrance"
             title = str(metadata.get("full_title") or metadata.get("title") or item.document_title or item.heading or "Document")
             number = re.sub(r"^Article\b\s*", "", str(metadata.get("number") or "").strip(), flags=re.IGNORECASE).strip()
@@ -126,7 +150,14 @@ def final_sources(items: tuple[ContextItem, ...]) -> tuple[RunSource, ...]:
                 title = f"Article {number} - {legal_title}" if legal_title else f"Article {number}"
         elif hostname in {"www.service-public.fr", "www.service-public.gouv.fr"}:
             publisher = "Service-Public"
+        version = article_id_from_url(public_url)
         reference = str(document_id or metadata.get("doc_short_id") or raw_document_id or metadata.get("cid") or "")
+        if version:
+            if version in seen_versions:
+                continue
+            seen_versions.add(version)
+            if not reference or reference in seen or version == metadata.get("article_version"):
+                reference = version if version not in seen else f"legifrance:{version}"
         if not reference:
             reference = "source-" + sha256(f"{item.publisher}\n{item.section_id}\n{title}\n{item.document_url}".encode()).hexdigest()
         if reference in seen:
