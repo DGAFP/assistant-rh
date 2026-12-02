@@ -79,17 +79,48 @@ class PackageTest(unittest.TestCase):
                 "RELEASE_ENVIRONMENT": "production",
                 "RELEASE_REGISTRY": "rg.fr-par.scw.cloud/assistant-rh-production",
             }
-            self.assertNotEqual(self.run_package(env).returncode, 0)
-            values = source / "deploy/api/production.yaml"
-            values.write_text("environment: production\n")
             result = self.run_package(env)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             archive = output / "assistant-rh-api-0.85.0.tgz"
             rendered = subprocess.check_output(["helm", "template", "assistant-rh-api", str(archive)], text=True)
             self.assertIn('name: APP_ENV, value: "production"', rendered)
             self.assertIn(env["RELEASE_REGISTRY"] + "/assistant-rh-api@" + DIGEST, rendered)
+            self.assertIn('name: API_STREAM_WORKERS, value: "50"', rendered)
+            self.assertIn('name: API_DB_SEARCH_TIMEOUT_SECONDS, value: "30"', rendered)
+            self.assertNotIn("kind: Ingress\n", rendered)
+            values = source / "deploy/api/production.yaml"
+            direct = subprocess.check_output(
+                [
+                    "helm",
+                    "template",
+                    "assistant-rh-api",
+                    str(source / "deploy/api"),
+                    "-f",
+                    str(values),
+                    "--set-string",
+                    "image.digest=" + DIGEST,
+                ],
+                text=True,
+            )
+            self.assertIn('name: APP_ENV, value: "production"', direct)
+            self.assertIn("rg.fr-par.scw.cloud/assistant-rh-production/assistant-rh-api@" + DIGEST, direct)
+            staging_registry_output = Path(directory) / "staging-registry-bundles"
+            staging_registry_env = env | {
+                "BUNDLE_OUTPUT_DIR": str(staging_registry_output),
+                "RELEASE_REGISTRY": "rg.fr-par.scw.cloud/assistant-rh-staging",
+            }
+            self.assertNotEqual(self.run_package(staging_registry_env).returncode, 0)
+            self.assertEqual(list(staging_registry_output.glob("*.tgz")), [])
             values.write_text("environment: staging\n")
-            self.assertNotEqual(self.run_package(env).returncode, 0)
+            mismatch_output = Path(directory) / "mismatch-bundles"
+            mismatch_env = env | {"BUNDLE_OUTPUT_DIR": str(mismatch_output)}
+            self.assertNotEqual(self.run_package(mismatch_env).returncode, 0)
+            self.assertEqual(list(mismatch_output.glob("*.tgz")), [])
+            values.unlink()
+            missing_output = Path(directory) / "missing-bundles"
+            missing_env = env | {"BUNDLE_OUTPUT_DIR": str(missing_output)}
+            self.assertNotEqual(self.run_package(missing_env).returncode, 0)
+            self.assertEqual(list(missing_output.glob("*.tgz")), [])
 
 
 if __name__ == "__main__":
