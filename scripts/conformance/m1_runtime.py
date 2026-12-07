@@ -36,8 +36,15 @@ class CapturedContext(RunContext):
 
     outputs: dict = field(default_factory=dict)
 
-    async def stage(self, name, operation, *, project, measure=None, attempt=""):
-        result = await super().stage(name, operation, project=project, measure=measure, attempt=attempt)
+    async def stage(self, name, operation, *, project, measure=None, attempt="", export=None):
+        result = await super().stage(
+            name,
+            operation,
+            project=project,
+            measure=measure,
+            attempt=attempt,
+            export=export,
+        )
         self.outputs[name, attempt] = result
         return result
 
