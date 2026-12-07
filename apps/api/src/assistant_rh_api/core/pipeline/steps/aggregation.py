@@ -8,6 +8,7 @@ from typing import Dict, List, cast
 from uuid import UUID
 
 from assistant_rh_api.core.errors import DatabaseConflict, DatabaseFailure, DatabaseUnavailable, InferenceFailure
+from assistant_rh_api.core.ministry_policy import matches_ministry
 from assistant_rh_api.core.models.context import AggregatedSection, SectionAggregationDiagnostics, SectionAggregationResult
 from assistant_rh_api.core.models.inference import Reranking
 from assistant_rh_api.core.models.rag_configuration import SectionAggregationConfig
@@ -169,7 +170,7 @@ class SectionAggregator:
         elif not query:
             reranker_status = "skipped_no_query"
         else:
-            sections, reranker_status, reranker_error, outcome = await self._rerank(query, sections)
+            sections, reranker_status, reranker_error, outcome = await self._rerank(query, sections, ministry=ministry)
             reranked = reranker_status == "completed"
 
         return SectionAggregationResult(
@@ -211,9 +212,22 @@ class SectionAggregator:
             }
         return metadata
 
-    async def _rerank(self, query: str, sections: List[AggregatedSection]) -> tuple[List[AggregatedSection], str, str, Reranking]:
+    async def _rerank(
+        self, query: str, sections: List[AggregatedSection], *, ministry: str | None = None
+    ) -> tuple[List[AggregatedSection], str, str, Reranking]:
         input_k = max(self.config.rerank_input_k, self.config.section_rerank_top_k)
-        candidates = sections[:input_k]
+        candidates = list(sections[:input_k])
+        if (
+            ministry
+            and len(candidates) > 1
+            and not any(matches_ministry(s.publisher, ministry, tuple(c.table_source for c in s.chunks)) for s in candidates)
+        ):
+            ministry_candidate = next(
+                (s for s in sections[input_k:] if matches_ministry(s.publisher, ministry, tuple(c.table_source for c in s.chunks))),
+                None,
+            )
+            if ministry_candidate is not None:
+                candidates[-1] = ministry_candidate
         texts = tuple(f"# {s.heading}\n\n{s.markdown[:1500]}" for s in candidates)
         try:
             outcome = await self.reranker.rerank(query, texts, top_k=self.config.section_rerank_top_k)

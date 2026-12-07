@@ -577,3 +577,44 @@ async def test_configured_persona_prompt_keeps_same_name_packaged_fallback(db_er
     assert db.calls == [name]
     assert "Adressez toujours la réponse au gestionnaire RH" in result.diagnostics.request.messages[0].content
     assert "{today}" not in result.diagnostics.request.messages[0].content
+
+
+async def test_selector_preserves_top_ministry_section_when_enabled():
+    candidates = (
+        AggregatedSection("s0", "Service Public", "Texte SP", (), 0.9, publisher="Service-Public"),
+        AggregatedSection("s1", "Fiche MI", "Texte MI", (), 0.7, publisher="Ministère de l'Intérieur"),
+        AggregatedSection("s2", "CGFP", "Texte CGFP", (), 0.6, publisher="DGAFP"),
+    )
+    llm = LLM('{"selected_ids": [0, 2], "reason": "pertinent"}')
+    selector = ContextSelector(
+        SelectorConfig(enabled=True), Prompts(), PackagedPromptStore(), llm, preserve_ministry_section=True
+    )
+    result = await selector.select("q", candidates, "mi", today="2026-12-07")
+    assert [s.section_id for s in result.sections] == ["s0", "s2", "s1"]
+    assert result.diagnostics.decisions["preserved_ministry_section"]["section_id"] == "s1"
+
+
+async def test_selector_does_not_force_low_score_or_all_rejected_ministry_section():
+    low_score_candidates = (
+        AggregatedSection("s0", "Service Public", "Texte SP", (), 0.9, publisher="Service-Public"),
+        AggregatedSection("s1", "Fiche MI", "Texte MI", (), 0.1, publisher="MI"),
+    )
+    selector = ContextSelector(
+        SelectorConfig(enabled=True),
+        Prompts(),
+        PackagedPromptStore(),
+        LLM('{"selected_ids": [0], "reason": "pertinent"}'),
+        preserve_ministry_section=True,
+    )
+    result = await selector.select("q", low_score_candidates, "mi", today="2026-12-07")
+    assert [s.section_id for s in result.sections] == ["s0"]
+
+    rejected = ContextSelector(
+        SelectorConfig(enabled=True),
+        Prompts(),
+        PackagedPromptStore(),
+        LLM('{"selected_ids": [], "reason": "hors sujet"}'),
+        preserve_ministry_section=True,
+    )
+    rejected_result = await rejected.select("q", low_score_candidates, "mi", today="2026-12-07")
+    assert rejected_result.all_rejected and rejected_result.sections == ()

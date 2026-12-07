@@ -123,7 +123,7 @@ class ChatService:
             context.diagnostics["configuration_fallback"] = configuration.fallback
             pipeline = self._pipeline_factory(configuration.config.value)
             result = await pipeline.run(request, model.ministry, context, stream=stream)
-            sources = final_sources(result.items)
+            sources = final_sources(result.items, answer=result.answer)
             run = record("completed", with_sources(result.answer, sources), sources)
             context.cancellation.checkpoint()
             await self._persist(run)
