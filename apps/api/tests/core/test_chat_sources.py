@@ -329,3 +329,39 @@ def test_final_sources_deduplicates_legal_reference_already_in_direct_items():
     )
     sources = final_sources((direct_legifrance, fiche), answer="Selon l'article L512-1 du CGFP.")
     assert [s.doc_ref for s in sources] == ["LEGIARTI000044421001", "fiche-sp"]
+
+
+def test_final_sources_deduplicates_uuid_direct_item_and_avoids_short_code_false_positives():
+    direct_legifrance = item(
+        document_title="PISTE",
+        document_url="https://legifrance.gouv.fr/codes/article_lc/LEGIARTI000044421001/",
+        publisher="DGAFP",
+        metadata={
+            "doc_id": "00000000-0000-0000-0000-000000000042",
+            "cid": "LEGIARTI000044421001",
+            "full_title": "Code général de la fonction publique",
+            "number": "L512-1",
+        },
+    )
+    fiche = item(
+        document_title="Fiche SP",
+        document_url="https://www.service-public.gouv.fr/particuliers/vosdroits/F1",
+        publisher="Service-Public",
+        metadata={"doc_short_id": "fiche-sp"},
+        references_juridiques=(
+            {
+                "number": "L512-1",
+                "cid": "LEGIARTI000044421001",
+                "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000044421001",
+                "title": "Code général de la fonction publique",
+            },
+            {
+                "number": "A1",
+                "cid": "LEGIARTI000099999999",
+                "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000099999999",
+                "title": "Code quelconque",
+            },
+        ),
+    )
+    sources = final_sources((direct_legifrance, fiche), answer="Selon L. 512\u20111, l'agent a 1 mois de délai.")
+    assert [s.doc_ref for s in sources] == ["00000000-0000-0000-0000-000000000042", "fiche-sp"]

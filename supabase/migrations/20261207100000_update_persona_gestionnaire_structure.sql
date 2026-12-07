@@ -160,7 +160,7 @@ Si vous détectez une contradiction :
 - [ ] La réponse ne répète pas les mêmes informations et ne liste pas les sources techniques.
 $prompt_persona$,
     'Persona gestionnaire RH SGCD avec réponse nette en tête et rubrique Pour le gestionnaire RH en fin de réponse',
-    'system',
+    'generator',
     TRUE,
     'prod-feedback-structure-2026-12-07',
     NOW()
@@ -168,6 +168,7 @@ $prompt_persona$,
 ON CONFLICT (name) DO UPDATE SET
     content = EXCLUDED.content,
     description = EXCLUDED.description,
+    prompt_type = EXCLUDED.prompt_type,
     is_active = TRUE,
     updated_by = EXCLUDED.updated_by,
     updated_at = NOW();

@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from assistant_rh_api.core.errors import InferenceFailure
+from assistant_rh_api.core.ministry_policy import matches_ministry
 from assistant_rh_api.core.models.configuration import ConfigValues
 from assistant_rh_api.core.models.context import AggregatedSection
 from assistant_rh_api.core.models.inference import ChatRequest, Message
@@ -82,14 +83,6 @@ def _decision_entry(idx: int, section: AggregatedSection) -> ConfigValues:
         "section_id": str(section.section_id) if section.section_id else "",
         "document_id": str(document_id or ""),
     }
-
-
-def _matches_ministry(publisher: str | None, ministry: str | None) -> bool:
-    key = (ministry or "").strip().lower()
-    pub = (publisher or "").strip().lower()
-    if not key or not pub:
-        return False
-    return pub == key or pub.startswith((f"{key} ", f"{key}-", f"{key}_", f"{key}("))
 
 
 def _top_up_ids(selected: list[int], total: int, floor: int) -> list[int]:
@@ -167,16 +160,22 @@ class ContextSelector:
             return SelectionResult(candidates[:5], replace(diagnostics, status="parse_failure"))
         selected = list(dict.fromkeys(parsed.ids))
         served = _top_up_ids(selected, len(candidates), self._config.min_kept_sections or 0)
+        topped_up_count = len(served)
         preserved_ministry_id: int | None = None
         if (
             self._preserve_ministry_section
             and ministry
             and served
-            and not any(_matches_ministry(candidates[i].publisher, ministry) for i in served)
+            and not any(
+                matches_ministry(candidates[i].publisher, ministry, tuple(c.table_source for c in candidates[i].chunks)) for i in served
+            )
         ):
             top_window = min(len(candidates), max(self._preserve_ministry_top_k, 0))
             for i in range(top_window):
-                if _matches_ministry(candidates[i].publisher, ministry) and candidates[i].score >= self._preserve_ministry_min_score:
+                if (
+                    matches_ministry(candidates[i].publisher, ministry, tuple(c.table_source for c in candidates[i].chunks))
+                    and candidates[i].score >= self._preserve_ministry_min_score
+                ):
                     served.append(i)
                     preserved_ministry_id = i
                     break
@@ -186,8 +185,8 @@ class ContextSelector:
             "removed": tuple(_decision_entry(i, sec) for i, sec in enumerate(candidates) if i not in served_set),
             "reason": reason,
         }
-        if len(served) > len(selected) and preserved_ministry_id is None:
-            decisions["topped_up_to_min"] = {"floor": self._config.min_kept_sections, "selected_by_llm": len(selected), "served": len(served)}
+        if topped_up_count > len(selected):
+            decisions["topped_up_to_min"] = {"floor": self._config.min_kept_sections, "selected_by_llm": len(selected), "served": topped_up_count}
         if preserved_ministry_id is not None:
             decisions["preserved_ministry_section"] = _decision_entry(preserved_ministry_id, candidates[preserved_ministry_id])
         return SelectionResult(tuple(candidates[i] for i in served), replace(diagnostics, decisions=decisions))

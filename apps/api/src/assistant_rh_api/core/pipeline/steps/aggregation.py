@@ -8,6 +8,7 @@ from typing import Dict, List, cast
 from uuid import UUID
 
 from assistant_rh_api.core.errors import DatabaseConflict, DatabaseFailure, DatabaseUnavailable, InferenceFailure
+from assistant_rh_api.core.ministry_policy import matches_ministry
 from assistant_rh_api.core.models.context import AggregatedSection, SectionAggregationDiagnostics, SectionAggregationResult
 from assistant_rh_api.core.models.inference import Reranking
 from assistant_rh_api.core.models.rag_configuration import SectionAggregationConfig
@@ -211,21 +212,20 @@ class SectionAggregator:
             }
         return metadata
 
-    @staticmethod
-    def _matches_ministry(publisher: str | None, ministry: str | None) -> bool:
-        key = (ministry or "").strip().lower()
-        pub = (publisher or "").strip().lower()
-        if not key or not pub:
-            return False
-        return pub == key or pub.startswith((f"{key} ", f"{key}-", f"{key}_", f"{key}("))
-
     async def _rerank(
         self, query: str, sections: List[AggregatedSection], *, ministry: str | None = None
     ) -> tuple[List[AggregatedSection], str, str, Reranking]:
         input_k = max(self.config.rerank_input_k, self.config.section_rerank_top_k)
         candidates = list(sections[:input_k])
-        if ministry and candidates and not any(self._matches_ministry(s.publisher, ministry) for s in candidates):
-            ministry_candidate = next((s for s in sections[input_k:] if self._matches_ministry(s.publisher, ministry)), None)
+        if (
+            ministry
+            and len(candidates) > 1
+            and not any(matches_ministry(s.publisher, ministry, tuple(c.table_source for c in s.chunks)) for s in candidates)
+        ):
+            ministry_candidate = next(
+                (s for s in sections[input_k:] if matches_ministry(s.publisher, ministry, tuple(c.table_source for c in s.chunks))),
+                None,
+            )
             if ministry_candidate is not None:
                 candidates[-1] = ministry_candidate
         texts = tuple(f"# {s.heading}\n\n{s.markdown[:1500]}" for s in candidates)

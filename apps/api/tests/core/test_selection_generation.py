@@ -582,7 +582,7 @@ async def test_configured_persona_prompt_keeps_same_name_packaged_fallback(db_er
 async def test_selector_preserves_top_ministry_section_when_enabled():
     candidates = (
         AggregatedSection("s0", "Service Public", "Texte SP", (), 0.9, publisher="Service-Public"),
-        AggregatedSection("s1", "Fiche MI", "Texte MI", (), 0.7, publisher="MI"),
+        AggregatedSection("s1", "Fiche MI", "Texte MI", (), 0.7, publisher="Ministère de l'Intérieur"),
         AggregatedSection("s2", "CGFP", "Texte CGFP", (), 0.6, publisher="DGAFP"),
     )
     llm = LLM('{"selected_ids": [0, 2], "reason": "pertinent"}')

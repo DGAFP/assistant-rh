@@ -89,6 +89,8 @@ def redact_private_urls(text: str, *, replacement: str = "[lien privé retiré]"
 
 
 def public_source_url(raw_url: str) -> str:
+    if any(ch in raw_url for ch in ("\r", "\n", "\t")):
+        return ""
     try:
         url = urlsplit(raw_url)
         public = (
@@ -102,7 +104,17 @@ def public_source_url(raw_url: str) -> str:
     return raw_url if public else ""
 
 
-_CODIFIED_ARTICLE = re.compile(r"^(LO|L|R|D|A)[.\s-]*([0-9][0-9A-Za-z-]*)$", re.IGNORECASE)
+_CODIFIED_ARTICLE = re.compile(r"^(LO|L|R|D|A)[.\s-]*([0-9][0-9A-Za-z-]*(?:\s+(?:bis|ter|quater|quinquies))?)$", re.IGNORECASE)
+_UNICODE_DASHES = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-"})
+
+
+def _normalize_url_key(public_url: str) -> str:
+    if not public_url:
+        return ""
+    parts = urlsplit(public_url)
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    path = parts.path.rstrip("/")
+    return f"{host}{path}"
 
 
 def _format_legifrance_title(raw_number: str, raw_title: str) -> str:
@@ -116,16 +128,22 @@ def _format_legifrance_title(raw_number: str, raw_title: str) -> str:
 
 
 def _answer_cites_article(answer: str, raw_number: str) -> bool:
-    number = re.sub(r"^Article\b\s*", "", raw_number.strip(), flags=re.IGNORECASE).strip()
+    normalized_answer = answer.translate(_UNICODE_DASHES)
+    number = re.sub(r"^Article\b\s*", "", raw_number.strip().translate(_UNICODE_DASHES), flags=re.IGNORECASE).strip()
     if not number:
         return False
     codified = _CODIFIED_ARTICLE.match(number)
     if codified:
         prefix, rest = codified.groups()
-        pattern = rf"(?<![A-Za-z0-9]){re.escape(prefix)}[.\s-]*{re.escape(rest)}(?![A-Za-z0-9-])"
-        return bool(re.search(pattern, answer, flags=re.IGNORECASE))
-    pattern = rf"\barticles?\s+(?:n[°º]?\s*)?{re.escape(number)}(?![A-Za-z0-9-])"
-    return bool(re.search(pattern, answer, flags=re.IGNORECASE))
+        rest_pattern = re.sub(r"\s+", r"\\s+", re.escape(rest))
+        if "-" not in rest:
+            # Avoid matching ordinary prose like "a 1 mois" for short codes like A1.
+            pattern = rf"(?<![A-Za-z0-9]){re.escape(prefix.upper())}[.\s-]*{rest_pattern}(?![A-Za-z0-9-])"
+            return bool(re.search(pattern, normalized_answer))
+        pattern = rf"(?<![A-Za-z0-9]){re.escape(prefix)}[.\s-]*{rest_pattern}(?![A-Za-z0-9-])"
+        return bool(re.search(pattern, normalized_answer, flags=re.IGNORECASE))
+    pattern = rf"\b(?:articles?|art\.)\s+(?:n[°º]?\s*)?{re.escape(number)}(?![A-Za-z0-9-])"
+    return bool(re.search(pattern, normalized_answer, flags=re.IGNORECASE))
 
 
 def _iter_legal_references(item: ContextItem) -> list[Mapping[str, object]]:
@@ -170,8 +188,12 @@ def final_sources(items: tuple[ContextItem, ...], *, answer: str | None = None) 
         if reference in seen:
             continue
         seen.add(reference)
-        if public_url:
-            seen_urls.add(public_url)
+        item_cid = str(metadata.get("cid") or "").strip()
+        if item_cid:
+            seen.add(item_cid)
+        url_key = _normalize_url_key(public_url)
+        if url_key:
+            seen_urls.add(url_key)
         sources.append(
             RunSource(
                 doc_ref=reference,
@@ -195,10 +217,12 @@ def final_sources(items: tuple[ContextItem, ...], *, answer: str | None = None) 
                     continue
                 cid = str(ref.get("cid") or "").strip()
                 reference = cid or ("source-" + sha256(f"Légifrance\n{number}\n{public_url}".encode()).hexdigest())
-                if reference in seen or public_url in seen_urls:
+                url_key = _normalize_url_key(public_url)
+                if reference in seen or (url_key and url_key in seen_urls):
                     continue
                 seen.add(reference)
-                seen_urls.add(public_url)
+                if url_key:
+                    seen_urls.add(url_key)
                 raw_title = str(ref.get("title") or ref.get("text") or "").strip()
                 title = _format_legifrance_title(number, raw_title)
                 sources.append(
