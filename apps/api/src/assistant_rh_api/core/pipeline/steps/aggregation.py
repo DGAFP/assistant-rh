@@ -169,7 +169,7 @@ class SectionAggregator:
         elif not query:
             reranker_status = "skipped_no_query"
         else:
-            sections, reranker_status, reranker_error, outcome = await self._rerank(query, sections)
+            sections, reranker_status, reranker_error, outcome = await self._rerank(query, sections, ministry=ministry)
             reranked = reranker_status == "completed"
 
         return SectionAggregationResult(
@@ -211,9 +211,23 @@ class SectionAggregator:
             }
         return metadata
 
-    async def _rerank(self, query: str, sections: List[AggregatedSection]) -> tuple[List[AggregatedSection], str, str, Reranking]:
+    @staticmethod
+    def _matches_ministry(publisher: str | None, ministry: str | None) -> bool:
+        key = (ministry or "").strip().lower()
+        pub = (publisher or "").strip().lower()
+        if not key or not pub:
+            return False
+        return pub == key or pub.startswith((f"{key} ", f"{key}-", f"{key}_", f"{key}("))
+
+    async def _rerank(
+        self, query: str, sections: List[AggregatedSection], *, ministry: str | None = None
+    ) -> tuple[List[AggregatedSection], str, str, Reranking]:
         input_k = max(self.config.rerank_input_k, self.config.section_rerank_top_k)
-        candidates = sections[:input_k]
+        candidates = list(sections[:input_k])
+        if ministry and candidates and not any(self._matches_ministry(s.publisher, ministry) for s in candidates):
+            ministry_candidate = next((s for s in sections[input_k:] if self._matches_ministry(s.publisher, ministry)), None)
+            if ministry_candidate is not None:
+                candidates[-1] = ministry_candidate
         texts = tuple(f"# {s.heading}\n\n{s.markdown[:1500]}" for s in candidates)
         try:
             outcome = await self.reranker.rerank(query, texts, top_k=self.config.section_rerank_top_k)

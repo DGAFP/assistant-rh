@@ -1,6 +1,8 @@
 """Final source identities, public links and Markdown presentation."""
 
+import json
 import re
+from collections.abc import Mapping
 from hashlib import sha256
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -100,10 +102,51 @@ def public_source_url(raw_url: str) -> str:
     return raw_url if public else ""
 
 
-def final_sources(items: tuple[ContextItem, ...]) -> tuple[RunSource, ...]:
+_CODIFIED_ARTICLE = re.compile(r"^(LO|L|R|D|A)[.\s-]*([0-9][0-9A-Za-z-]*)$", re.IGNORECASE)
+
+
+def _format_legifrance_title(raw_number: str, raw_title: str) -> str:
+    number = re.sub(r"^Article\b\s*", "", raw_number.strip(), flags=re.IGNORECASE).strip()
+    if not number:
+        return raw_title
+    legal_title = re.sub(
+        r"^(?:Article\s+)?" + re.escape(number) + r"(?!\w)(?:\s*[—–-]\s*|\s*$)", "", raw_title.strip(), flags=re.IGNORECASE
+    ).strip()
+    return f"Article {number} - {legal_title}" if legal_title else f"Article {number}"
+
+
+def _answer_cites_article(answer: str, raw_number: str) -> bool:
+    number = re.sub(r"^Article\b\s*", "", raw_number.strip(), flags=re.IGNORECASE).strip()
+    if not number:
+        return False
+    codified = _CODIFIED_ARTICLE.match(number)
+    if codified:
+        prefix, rest = codified.groups()
+        pattern = rf"(?<![A-Za-z0-9]){re.escape(prefix)}[.\s-]*{re.escape(rest)}(?![A-Za-z0-9-])"
+        return bool(re.search(pattern, answer, flags=re.IGNORECASE))
+    pattern = rf"\barticles?\s+(?:n[°º]?\s*)?{re.escape(number)}(?![A-Za-z0-9-])"
+    return bool(re.search(pattern, answer, flags=re.IGNORECASE))
+
+
+def _iter_legal_references(item: ContextItem) -> list[Mapping[str, object]]:
+    refs = item.references_juridiques
+    if not refs:
+        return []
+    if isinstance(refs, str):
+        try:
+            refs = json.loads(refs)
+        except (ValueError, json.JSONDecodeError):
+            return []
+    if not isinstance(refs, (list, tuple)):
+        return []
+    return [ref for ref in refs if isinstance(ref, Mapping)]
+
+
+def final_sources(items: tuple[ContextItem, ...], *, answer: str | None = None) -> tuple[RunSource, ...]:
     """Only served context grants source authority; internal URLs never escape."""
     sources: list[RunSource] = []
     seen: set[str] = set()
+    seen_urls: set[str] = set()
     for item in items:
         metadata = item.metadata
         raw_document_id = str(metadata.get("doc_id") or "")
@@ -118,12 +161,7 @@ def final_sources(items: tuple[ContextItem, ...]) -> tuple[RunSource, ...]:
         if hostname in {"www.legifrance.gouv.fr", "legifrance.gouv.fr"}:
             publisher = "Légifrance"
             title = str(metadata.get("full_title") or metadata.get("title") or item.document_title or item.heading or "Document")
-            number = re.sub(r"^Article\b\s*", "", str(metadata.get("number") or "").strip(), flags=re.IGNORECASE).strip()
-            if number:
-                legal_title = re.sub(
-                    r"^(?:Article\s+)?" + re.escape(number) + r"(?!\w)(?:\s*[—–-]\s*|\s*$)", "", title.strip(), flags=re.IGNORECASE
-                ).strip()
-                title = f"Article {number} - {legal_title}" if legal_title else f"Article {number}"
+            title = _format_legifrance_title(str(metadata.get("number") or ""), title)
         elif hostname in {"www.service-public.fr", "www.service-public.gouv.fr"}:
             publisher = "Service-Public"
         reference = str(document_id or metadata.get("doc_short_id") or raw_document_id or metadata.get("cid") or "")
@@ -132,6 +170,8 @@ def final_sources(items: tuple[ContextItem, ...]) -> tuple[RunSource, ...]:
         if reference in seen:
             continue
         seen.add(reference)
+        if public_url:
+            seen_urls.add(public_url)
         sources.append(
             RunSource(
                 doc_ref=reference,
@@ -142,6 +182,35 @@ def final_sources(items: tuple[ContextItem, ...]) -> tuple[RunSource, ...]:
                 access="public" if public_url else "authenticated",
             )
         )
+    if answer:
+        body = answer.replace("\r\n", "\n").replace("\r", "\n").split(SOURCES_MARKER, 1)[0]
+        for item in items:
+            for ref in _iter_legal_references(item):
+                public_url = public_source_url(str(ref.get("url") or ""))
+                hostname = urlsplit(public_url).hostname
+                if hostname not in {"www.legifrance.gouv.fr", "legifrance.gouv.fr"}:
+                    continue
+                number = str(ref.get("number") or "").strip()
+                if not number or not _answer_cites_article(body, number):
+                    continue
+                cid = str(ref.get("cid") or "").strip()
+                reference = cid or ("source-" + sha256(f"Légifrance\n{number}\n{public_url}".encode()).hexdigest())
+                if reference in seen or public_url in seen_urls:
+                    continue
+                seen.add(reference)
+                seen_urls.add(public_url)
+                raw_title = str(ref.get("title") or ref.get("text") or "").strip()
+                title = _format_legifrance_title(number, raw_title)
+                sources.append(
+                    RunSource(
+                        doc_ref=reference,
+                        title=redact_private_urls(title),
+                        url=public_url,
+                        document_id=None,
+                        publisher="Légifrance",
+                        access="public",
+                    )
+                )
     return tuple(sources)
 
 

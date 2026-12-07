@@ -268,3 +268,64 @@ def test_stream_emits_completed_text_but_holds_unfinished_url_and_sources_marker
     assert answer.feed("\n\n---\n**Sources :**") == ""
     assert answer.feed("\n1. Invented source") == ""
     assert answer.feed("", final=True) == ""
+
+
+def test_final_sources_includes_cited_cgfp_legislative_legal_references():
+    fiche = item(
+        document_title="Congés annuels d'un agent contractuel",
+        document_url="https://www.service-public.gouv.fr/particuliers/vosdroits/F1",
+        publisher="Service-Public",
+        metadata={"doc_short_id": "fiche-sp"},
+        references_juridiques=(
+            {
+                "number": "L512-1",
+                "cid": "LEGIARTI000044421001",
+                "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000044421001",
+                "title": "Code général de la fonction publique",
+            },
+            {
+                "number": "L512-2",
+                "cid": "LEGIARTI000044421002",
+                "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000044421002",
+                "title": "Code général de la fonction publique",
+            },
+            {
+                "number": "L512-3",
+                "cid": "LEGIARTI000044421003",
+                "url": "https://private.invalid/codes/article_lc/LEGIARTI000044421003",
+                "title": "Code général de la fonction publique",
+            },
+        ),
+    )
+    answer = "En application de l'article L. 512-1 du CGFP, l'agent bénéficie de congés. Voir aussi L. 512-3."
+    sources = final_sources((fiche,), answer=answer)
+    assert [s.doc_ref for s in sources] == ["fiche-sp", "LEGIARTI000044421001"]
+    assert sources[1].publisher == "Légifrance"
+    assert sources[1].title == "Article L512-1 - Code général de la fonction publique"
+    assert sources[1].url == "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000044421001"
+    assert sources[1].access == "public"
+
+
+def test_final_sources_deduplicates_legal_reference_already_in_direct_items():
+    direct_legifrance = item(
+        document_title="PISTE",
+        document_url="https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000044421001",
+        publisher="DGAFP",
+        metadata={"cid": "LEGIARTI000044421001", "full_title": "Code général de la fonction publique", "number": "L512-1"},
+    )
+    fiche = item(
+        document_title="Fiche SP",
+        document_url="https://www.service-public.gouv.fr/particuliers/vosdroits/F1",
+        publisher="Service-Public",
+        metadata={"doc_short_id": "fiche-sp"},
+        references_juridiques=(
+            {
+                "number": "L512-1",
+                "cid": "LEGIARTI000044421001",
+                "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000044421001",
+                "title": "Code général de la fonction publique",
+            },
+        ),
+    )
+    sources = final_sources((direct_legifrance, fiche), answer="Selon l'article L512-1 du CGFP.")
+    assert [s.doc_ref for s in sources] == ["LEGIARTI000044421001", "fiche-sp"]
