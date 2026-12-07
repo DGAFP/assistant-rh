@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from assistant_rh_api.core.errors import (
+    AdminForbidden,
     ApplicationError,
     DatabaseUnavailable,
     FeedbackInvalid,
@@ -16,6 +17,7 @@ from assistant_rh_api.core.errors import (
     MinistryConfigurationError,
     MinistryForbidden,
     ModelNotFound,
+    ReportingQueryInvalid,
 )
 from assistant_rh_api.core.errors.documents import DocumentNotFound, DocumentUnavailable
 
@@ -62,6 +64,10 @@ def register_error_handlers(app: FastAPI) -> None:
             return error_response(401, exc.code, "Invalid API key", headers={"WWW-Authenticate": "Bearer"})
         if isinstance(exc, MinistryForbidden):
             return error_response(403, exc.code, "Ministry not permitted")
+        if isinstance(exc, AdminForbidden):
+            return error_response(403, exc.code, "Administrator access required")
+        if isinstance(exc, ReportingQueryInvalid):
+            return error_response(422, exc.code, "Invalid reporting query")
         if isinstance(exc, MinistryConfigurationError):
             return error_response(500, exc.code, "Invalid group ministry configuration")
         if isinstance(exc, ModelNotFound):

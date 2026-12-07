@@ -1,0 +1,302 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "description": "Pilotage agrégé des usages et retours utilisateurs Assistant RH (sans PII). Le détail et l'export Excel sont gérés via Grist et l'admin Conversations.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [
+    {
+      "icon": "external link",
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "RAG Trace Explorer",
+      "type": "link",
+      "url": "/d/assistant-rh-rag-trace-explorer"
+    },
+    {
+      "icon": "external link",
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "RAG Data Health",
+      "type": "link",
+      "url": "/d/assistant-rh-rag-data-health"
+    },
+    {
+      "icon": "external link",
+      "keepTime": false,
+      "tags": [],
+      "targetBlank": true,
+      "title": "Grist (revue & export)",
+      "type": "link",
+      "url": "https://grist.numerique.gouv.fr"
+    }
+  ],
+  "liveNow": false,
+  "panels": [
+    {
+      "gridPos": { "h": 3, "w": 24, "x": 0, "y": 0 },
+      "id": 1,
+      "options": {
+        "content": "## Usage & Feedbacks — Assistant RH\n**Vue agrégée** (aucune donnée personnelle ni contenu brut). Utilisez **Inspect → Data → Download CSV** sur n'importe quel panneau pour exporter les agrégats, **Grist** pour la revue détaillée des feedbacks et questions (2A), ou l'admin **Conversations** pour un export `.xlsx` complet (2B).",
+        "mode": "markdown"
+      },
+      "title": "",
+      "transparent": true,
+      "type": "text"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "$datasource" },
+      "fieldConfig": { "defaults": { "decimals": 0, "unit": "none" }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 3 },
+      "id": 2,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
+      "targets": [
+        { "expr": "sum(assistant_rh_usage_questions_total{env=~\"$env\",window=\"$window\"})", "instant": true, "refId": "A" }
+      ],
+      "title": "Questions posées",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "$datasource" },
+      "fieldConfig": { "defaults": { "decimals": 0, "unit": "none" }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 3 },
+      "id": 3,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
+      "targets": [
+        { "expr": "sum(assistant_rh_feedback_total{env=~\"$env\",window=\"$window\"})", "instant": true, "refId": "A" }
+      ],
+      "title": "Évaluations reçues",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "$datasource" },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "max": 5,
+          "min": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "orange", "value": 3 },
+              { "color": "green", "value": 4 }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 3 },
+      "id": 4,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
+      "targets": [
+        { "expr": "avg(assistant_rh_feedback_stars_avg{env=~\"$env\",window=\"$window\"})", "instant": true, "refId": "A" }
+      ],
+      "title": "Note moyenne (/5)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "$datasource" },
+      "fieldConfig": { "defaults": { "decimals": 0, "unit": "none" }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 3 },
+      "id": 5,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
+      "targets": [
+        { "expr": "sum(assistant_rh_usage_unique_users{env=~\"$env\",window=\"$window\"})", "instant": true, "refId": "A" }
+      ],
+      "title": "Utilisateurs uniques",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "$datasource" },
+      "fieldConfig": { "defaults": { "decimals": 1, "unit": "percentunit" }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 3 },
+      "id": 6,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
+      "targets": [
+        { "expr": "avg(assistant_rh_feedback_evaluation_rate_ratio{env=~\"$env\",window=\"$window\"})", "instant": true, "refId": "A" }
+      ],
+      "title": "Taux d'évaluation",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "$datasource" },
+      "fieldConfig": { "defaults": { "decimals": 1, "unit": "none" }, "overrides": [] },
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 3 },
+      "id": 7,
+      "options": { "colorMode": "value", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
+      "targets": [
+        { "expr": "sum(assistant_rh_usage_questions_total{env=~\"$env\",window=\"$window\"}) / clamp_min(sum(assistant_rh_usage_unique_users{env=~\"$env\",window=\"$window\"}), 1)", "instant": true, "refId": "A" }
+      ],
+      "title": "Moy. questions / utilisateur",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "$datasource" },
+      "fieldConfig": { "defaults": { "unit": "none" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 7 },
+      "id": 8,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "sum(assistant_rh_usage_questions_total{env=~\"$env\",window=\"24h\"})", "legendFormat": "Questions (24h glissantes)", "refId": "A" },
+        { "expr": "sum(assistant_rh_feedback_total{env=~\"$env\",window=\"24h\"})", "legendFormat": "Évaluations (24h glissantes)", "refId": "B" }
+      ],
+      "title": "Évolution questions et évaluations (24h glissantes)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "$datasource" },
+      "fieldConfig": { "defaults": { "decimals": 2, "max": 5, "min": 1, "unit": "none" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 7 },
+      "id": 9,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "expr": "avg(assistant_rh_feedback_stars_avg{env=~\"$env\",window=\"24h\"})", "legendFormat": "24h", "refId": "A" },
+        { "expr": "avg(assistant_rh_feedback_stars_avg{env=~\"$env\",window=\"7d\"})", "legendFormat": "7j", "refId": "B" },
+        { "expr": "avg(assistant_rh_feedback_stars_avg{env=~\"$env\",window=\"30d\"})", "legendFormat": "30j", "refId": "C" }
+      ],
+      "title": "Évolution de la note moyenne (/5)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "$datasource" },
+      "fieldConfig": { "defaults": { "decimals": 0, "unit": "none" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 15 },
+      "id": 10,
+      "options": { "displayMode": "gradient", "orientation": "horizontal", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "showUnfilled": true },
+      "targets": [
+        { "expr": "sum by (stars) (assistant_rh_feedback_stars_total{env=~\"$env\",window=\"$window\"})", "instant": true, "legendFormat": "{{stars}} ★", "refId": "A" }
+      ],
+      "title": "Distribution des notes (1–5★)",
+      "type": "bargauge"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "$datasource" },
+      "fieldConfig": { "defaults": { "decimals": 0, "unit": "none" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 15 },
+      "id": 11,
+      "options": { "displayMode": "gradient", "orientation": "horizontal", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "showUnfilled": true },
+      "targets": [
+        { "expr": "sum by (ministry) (assistant_rh_usage_questions_total{env=~\"$env\",window=\"$window\"})", "instant": true, "legendFormat": "{{ministry}}", "refId": "A" }
+      ],
+      "title": "Questions par ministère",
+      "type": "bargauge"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "$datasource" },
+      "fieldConfig": { "defaults": { "decimals": 0, "unit": "none" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 15 },
+      "id": 12,
+      "options": { "displayMode": "gradient", "orientation": "horizontal", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "showUnfilled": true },
+      "targets": [
+        { "expr": "sum by (ministry) (assistant_rh_feedback_total{env=~\"$env\",window=\"$window\"})", "instant": true, "legendFormat": "{{ministry}}", "refId": "A" }
+      ],
+      "title": "Feedbacks par ministère",
+      "type": "bargauge"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "$datasource" },
+      "fieldConfig": { "defaults": { "decimals": 0, "unit": "none" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 22 },
+      "id": 13,
+      "options": { "displayMode": "gradient", "orientation": "horizontal", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "showUnfilled": true },
+      "targets": [
+        { "expr": "sum by (theme) (assistant_rh_usage_questions_by_theme{env=~\"$env\",window=\"$window\"})", "instant": true, "legendFormat": "{{theme}}", "refId": "A" }
+      ],
+      "title": "Répartition par thème",
+      "type": "bargauge"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "$datasource" },
+      "fieldConfig": { "defaults": { "decimals": 0, "unit": "none" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 22 },
+      "id": 14,
+      "options": { "displayMode": "gradient", "orientation": "horizontal", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "showUnfilled": true },
+      "targets": [
+        { "expr": "sum by (polarity, reason) (assistant_rh_feedback_reasons_total{env=~\"$env\",window=\"$window\"})", "instant": true, "legendFormat": "{{polarity}} — {{reason}}", "refId": "A" }
+      ],
+      "title": "Raisons positives & négatives",
+      "type": "bargauge"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "$datasource" },
+      "fieldConfig": { "defaults": { "decimals": 0, "unit": "none" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 22 },
+      "id": 15,
+      "options": { "displayMode": "gradient", "orientation": "horizontal", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "showUnfilled": true },
+      "targets": [
+        { "expr": "sum by (category) (assistant_rh_feedback_error_categories_total{env=~\"$env\",window=\"$window\"})", "instant": true, "legendFormat": "{{category}}", "refId": "A" }
+      ],
+      "title": "Catégories d'erreur (analyse auto)",
+      "type": "bargauge"
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "tags": ["assistant-rh", "usage", "feedback", "reporting"],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "hide": 0,
+        "includeAll": false,
+        "label": "Source de métriques",
+        "multi": false,
+        "name": "datasource",
+        "options": [],
+        "query": "prometheus",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "type": "datasource"
+      },
+      {
+        "allValue": "staging|prod",
+        "current": { "selected": true, "text": "Production", "value": "prod" },
+        "definition": "staging,prod",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Environnement",
+        "multi": true,
+        "name": "env",
+        "options": [
+          { "selected": false, "text": "Staging", "value": "staging" },
+          { "selected": true, "text": "Production", "value": "prod" }
+        ],
+        "query": "staging,prod",
+        "skipUrlSync": false,
+        "type": "custom"
+      },
+      {
+        "current": { "selected": true, "text": "30d", "value": "30d" },
+        "definition": "24h,7d,30d,all",
+        "hide": 0,
+        "includeAll": false,
+        "label": "Fenêtre",
+        "multi": false,
+        "name": "window",
+        "options": [
+          { "selected": false, "text": "24h", "value": "24h" },
+          { "selected": false, "text": "7d", "value": "7d" },
+          { "selected": true, "text": "30d", "value": "30d" },
+          { "selected": false, "text": "all", "value": "all" }
+        ],
+        "query": "24h,7d,30d,all",
+        "skipUrlSync": false,
+        "type": "custom"
+      }
+    ]
+  },
+  "time": { "from": "now-7d", "to": "now" },
+  "timezone": "browser",
+  "title": "Assistant RH - Usage & Feedbacks",
+  "uid": "assistant-rh-usage-feedback",
+  "version": 1,
+  "weekStart": ""
+}

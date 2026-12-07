@@ -19,6 +19,14 @@ class MinistryForbidden(ApplicationError):
     code = "ministry_forbidden"
 
 
+class AdminForbidden(ApplicationError):
+    code = "admin_forbidden"
+
+
+class ReportingQueryInvalid(ApplicationError):
+    code = "invalid_reporting_query"
+
+
 class LoginRateLimited(ApplicationError):
     code = "rate_limit_exceeded"
 

@@ -14,6 +14,7 @@ from assistant_rh_api.core.pipeline.steps.context_selector import ContextSelecto
 from assistant_rh_api.core.pipeline.steps.generator import Generator
 from assistant_rh_api.core.pipeline.steps.query_processor import QueryProcessor
 from assistant_rh_api.core.pipeline.steps.retrieval import Retriever
+from assistant_rh_api.core.ports.tracing import TraceExporterPort
 from assistant_rh_api.core.rag_configuration import RAGConfigurationService
 from assistant_rh_api.db.content_store import ContentStore
 from assistant_rh_api.db.pool import Database
@@ -37,6 +38,7 @@ def create_chat_service(
     environ: Mapping[str, str],
     *,
     models: ModelService | None = None,
+    trace_exporter: TraceExporterPort | None = None,
 ) -> ChatService:
     environment = dict(environ)
     clock = SystemClock()
@@ -90,5 +92,15 @@ def create_chat_service(
             generator=Generator(config=config.generation, prompts=prompts, packaged_prompts=packaged, llm=generator_llm),
         )
 
-    runs = ChatRunStore(database, environment=environment.get("APP_ENV") or environment.get("APP_SCALEWAY_ENV") or "")
-    return ChatService(configurations=configurations, pipeline_factory=pipeline, runs=runs, clock=clock, ids=RunIds(), models=models)
+    app_env = environment.get("APP_ENV") or environment.get("APP_SCALEWAY_ENV") or ""
+    runs = ChatRunStore(database, environment=app_env)
+    return ChatService(
+        configurations=configurations,
+        pipeline_factory=pipeline,
+        runs=runs,
+        clock=clock,
+        ids=RunIds(),
+        models=models,
+        trace_exporter=trace_exporter,
+        environment=app_env,
+    )

@@ -22,6 +22,7 @@ from assistant_rh_api.core.documents import DocumentService
 from assistant_rh_api.core.feedback import FeedbackService
 from assistant_rh_api.core.health import HealthProbe
 from assistant_rh_api.core.rag_configuration import RAGConfigurationService
+from assistant_rh_api.core.reporting import ReportingService
 from assistant_rh_api.db.auth_stores import DelegationReplayStore, GroupStore, SessionStore
 from assistant_rh_api.db.documents import DocumentStore
 from assistant_rh_api.db.dsn import DatabaseSettings
@@ -29,12 +30,14 @@ from assistant_rh_api.db.feedback_store import FeedbackStore
 from assistant_rh_api.db.health import PostgresHealthProbe
 from assistant_rh_api.db.login_limits import LoginLimits, PostgresLoginLimiter
 from assistant_rh_api.db.pool import Database
+from assistant_rh_api.db.reporting_store import ReportingStore
 from assistant_rh_api.db.run_store import ChatRunStore
 from assistant_rh_api.db.session_retention import maintain_sessions
 from assistant_rh_api.db.settings_stores import ConfigStore
 from assistant_rh_api.gateways.auth import LegacyPasswords, SessionTokens, SystemClock
 from assistant_rh_api.gateways.delegation import SignedDelegations
 from assistant_rh_api.gateways.documents import DocumentStorageSettings, S3Documents
+from assistant_rh_api.gateways.otlp import OtlpHttpTraceExporter, OtlpTraceSettings
 from assistant_rh_api.handlers.auth import create_auth_router
 from assistant_rh_api.handlers.auth_body import AuthBodyLimit
 from assistant_rh_api.handlers.chat import NonStreamRequests, create_chat_router
@@ -45,6 +48,7 @@ from assistant_rh_api.handlers.errors import register_error_handlers
 from assistant_rh_api.handlers.feedback import create_feedback_router
 from assistant_rh_api.handlers.health import create_health_router
 from assistant_rh_api.handlers.models import create_models_router
+from assistant_rh_api.handlers.reporting import create_reporting_router
 from assistant_rh_api.telemetry import PoolCollector, Telemetry
 
 
@@ -65,6 +69,7 @@ def create_app(
     chat_service: ChatService | None = None,
     feedback_service: FeedbackService | None = None,
     document_service: DocumentService | None = None,
+    reporting_service: ReportingService | None = None,
     stream_settings: StreamSettings | None = None,
 ) -> FastAPI:
     """Create the HTTP application without opening connections or loading RAG."""
@@ -103,6 +108,8 @@ def create_app(
                 )
             if feedback_service is None:
                 application.state.feedback_service = FeedbackService(FeedbackStore(runtime_database), SystemClock())
+            if reporting_service is None:
+                application.state.reporting_service = ReportingService(ReportingStore(runtime_database), SystemClock())
             if health_probe is None:
                 application.state.health_probe = PostgresHealthProbe(runtime_database)
             async with AsyncExitStack() as resources, anyio.create_task_group() as tasks:
@@ -124,12 +131,16 @@ def create_app(
                     )
                 if chat_service is None:
                     client = await resources.enter_async_context(httpx.AsyncClient(trust_env=False))
+                    otlp_client = await resources.enter_async_context(httpx.AsyncClient(trust_env=False))
+                    trace_exporter = OtlpHttpTraceExporter(otlp_client, OtlpTraceSettings.from_environment(environment))
+                    resources.push_async_callback(trace_exporter.aclose)
                     application.state.chat_service = create_chat_service(
                         runtime_database,
                         application.state.rag_configuration_service,
                         client,
                         environment,
                         models=application.state.model_service,
+                        trace_exporter=trace_exporter,
                     )
                 tasks.start_soon(maintain_sessions, sessions)
                 try:
@@ -144,6 +155,7 @@ def create_app(
             application.state.chat_service = chat_service
             application.state.feedback_service = feedback_service
             application.state.document_service = document_service
+            application.state.reporting_service = reporting_service
 
     @asynccontextmanager
     async def managed_lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -169,6 +181,7 @@ def create_app(
     application.state.chat_service = chat_service
     application.state.feedback_service = feedback_service
     application.state.document_service = document_service
+    application.state.reporting_service = reporting_service
     application.state.document_limiter = anyio.CapacityLimiter(8)
     application.state.non_stream_requests = NonStreamRequests()
     application.state.stream_workers = StreamWorkers(stream_settings or StreamSettings.from_environment(os.environ if environ is None else environ))
@@ -186,6 +199,7 @@ def create_app(
     application.include_router(create_chat_router())
     application.include_router(create_feedback_router())
     application.include_router(create_documents_router())
+    application.include_router(create_reporting_router())
     return application
 
 

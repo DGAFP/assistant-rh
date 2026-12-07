@@ -13,10 +13,13 @@ from assistant_rh_api.core.errors import ApplicationError, DatabaseUnavailable, 
 from assistant_rh_api.core.models.chat import Cancellation, CancellationPort, ChatInput, EventSinkPort, PipelineResult, RunContext
 from assistant_rh_api.core.models.conversations import ChatRun, RunSource
 from assistant_rh_api.core.models.rag_configuration import RAGConfig
+from assistant_rh_api.core.models.tracing import RunTraceExport
 from assistant_rh_api.core.pipeline.pipeline import Pipeline
+from assistant_rh_api.core.pipeline.trace_export import BOUNDED_TEXT_CHARS, bounded_preview
 from assistant_rh_api.core.pipeline.trace_projection import configuration_trace
 from assistant_rh_api.core.ports.conversations import ChatRunStorePort
 from assistant_rh_api.core.ports.system import ClockPort, IdGeneratorPort
+from assistant_rh_api.core.ports.tracing import TraceExporterPort
 from assistant_rh_api.core.rag_configuration import RAGConfigurationService
 from assistant_rh_api.core.sources import final_sources, with_sources
 from assistant_rh_api.core.trace_values import attempt_trace, trace_payload
@@ -37,6 +40,8 @@ class ChatService:
         clock: ClockPort,
         ids: IdGeneratorPort,
         models: ModelService | None = None,
+        trace_exporter: TraceExporterPort | None = None,
+        environment: str = "",
         *,
         finalization_timeout: float = 10,
     ) -> None:
@@ -46,6 +51,9 @@ class ChatService:
         self._clock = clock
         self._ids = ids
         self._models = models or ModelService()
+        self._trace_exporter = trace_exporter
+        label = environment.strip().lower()
+        self._environment = "prod" if label == "production" else label
         self._finalization_timeout = finalization_timeout
 
     def new_context(self, *, sink: EventSinkPort | None = None, cancellation: CancellationPort | None = None) -> RunContext:
@@ -77,6 +85,29 @@ class ChatService:
             except asyncio.CancelledError:
                 continue
         saving.result()
+
+    def _export_trace(self, run: ChatRun, context: RunContext) -> None:
+        if self._trace_exporter is None:
+            return
+        try:
+            elapsed_ms = run.metrics.elapsed_ms if run.metrics else 0
+            self._trace_exporter.export(
+                RunTraceExport(
+                    turn_id=run.turn_id,
+                    trace_id=run.trace_id,
+                    environment=self._environment,
+                    selected_ministry=run.selected_ministry,
+                    model=run.model,
+                    status=run.status,
+                    started_at=run.timestamp,
+                    duration_ms=elapsed_ms,
+                    question_preview=bounded_preview(run.question, BOUNDED_TEXT_CHARS),
+                    answer_preview=bounded_preview(run.answer, BOUNDED_TEXT_CHARS),
+                    stages=tuple(context.export_stages),
+                )
+            )
+        except Exception:
+            logger.warning("RAG trace export failed (turn_id=%s)", run.turn_id)
 
     async def require_individual_storage(self, auth: AuthContext) -> None:
         if auth.user_id is not None:
@@ -127,16 +158,19 @@ class ChatService:
             run = record("completed", with_sources(result.answer, sources), sources)
             context.cancellation.checkpoint()
             await self._persist(run)
+            self._export_trace(run, context)
             return run, result
         except asyncio.CancelledError:
             # A cancelled run never grants access to candidate documents.
             context.diagnostics["partial"] = bool(context.partial_answer)
             context.diagnostics.setdefault("cancellation", "requested")
             try:
-                await self._persist(record("cancelled", context.partial_answer))
+                cancelled_run = record("cancelled", context.partial_answer)
+                await self._persist(cancelled_run)
             except Exception:
                 logger.error("Chat cancellation finalization failed (turn_id=%s)", context.turn_id)
                 raise ApplicationError() from None
+            self._export_trace(cancelled_run, context)
             raise
         except FinalizationTimeout:
             # The completed run may already be committed: a second record would
@@ -150,12 +184,14 @@ class ChatService:
                 context.diagnostics["inference_attempts"] = attempt_trace(exc.attempts)
                 context.diagnostics["partial"] = exc.partial
             try:
-                await self._persist(record("failed", context.partial_answer))
+                failed_run = record("failed", context.partial_answer)
+                await self._persist(failed_run)
             except Exception as finalization_error:
                 logger.error("Chat finalization failed (turn_id=%s)", context.turn_id)
                 if isinstance(finalization_error, DatabaseUnavailable):
                     raise DatabaseUnavailable() from None
                 raise ApplicationError() from None
+            self._export_trace(failed_run, context)
             logger.error("Chat execution failed (turn_id=%s)", context.turn_id)
             if isinstance(exc, ApplicationError):
                 raise

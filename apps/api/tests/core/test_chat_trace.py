@@ -93,3 +93,68 @@ async def test_run_traces_keep_provider_diagnostics_without_embedding_vectors_or
     assert generation["outcome"]["provider"] == "albert"
     assert generation["outcome"]["usage"]["total_tokens"] == 14
     assert generation["request"]["messages"][-1]["role"] == "user"
+
+
+@pytest.mark.anyio
+async def test_chat_service_exports_bounded_redacted_otlp_trace_without_pii():
+    from assistant_rh_api.core.chat import ChatService
+    from assistant_rh_api.core.rag_configuration import RAGConfigurationService
+
+    exported = []
+
+    class RecordingExporter:
+        def export(self, trace):
+            exported.append(trace)
+
+    runtime = Runtime()
+    svc = ChatService(
+        configurations=RAGConfigurationService(runtime.config),
+        pipeline_factory=runtime.service._pipeline_factory,
+        runs=runtime.runs,
+        clock=runtime.clock,
+        ids=runtime.ids if hasattr(runtime, "ids") else runtime.service._ids,
+        trace_exporter=RecordingExporter(),
+        environment="production",
+    )
+    auth = (await service().login("beta", "password", "local")).context
+    run, _ = await svc.complete(ChatInput("assistant-rh", "Question"), auth)
+
+    assert len(exported) == 1
+    trace = exported[0]
+    assert trace.turn_id == run.turn_id
+    assert trace.trace_id == run.trace_id
+    assert trace.environment == "prod"
+    stages = {s.stage: s for s in trace.stages}
+    assert {"query-processor", "retriever", "section-aggregator", "context-selector", "context-builder", "generator"} <= set(stages)
+    assert "SECRET" not in json.dumps([s.evidence[0].preview for s in stages.values() if s.evidence])
+    assert stages["retriever"].evidence[0].preview
+    assert stages["context-selector"].evidence[0].selection_state == "kept"
+    assert stages["context-selector"].selection_reason == "synthetic"
+    # DB trace remains lightweight without chunk text.
+    retrieval = next(e.output_ref for e in run.events if e.stage == "retriever")
+    assert "text" not in retrieval["chunks"][0]
+
+
+@pytest.mark.anyio
+async def test_failing_trace_exporter_never_breaks_chat_completion():
+    from assistant_rh_api.core.chat import ChatService
+    from assistant_rh_api.core.rag_configuration import RAGConfigurationService
+
+    class BrokenExporter:
+        def export(self, trace):
+            raise RuntimeError("collector down")
+
+    runtime = Runtime()
+    svc = ChatService(
+        configurations=RAGConfigurationService(runtime.config),
+        pipeline_factory=runtime.service._pipeline_factory,
+        runs=runtime.runs,
+        clock=runtime.clock,
+        ids=runtime.service._ids,
+        trace_exporter=BrokenExporter(),
+        environment="staging",
+    )
+    auth = (await service().login("beta", "password", "local")).context
+    run, result = await svc.complete(ChatInput("assistant-rh", "Question"), auth)
+    assert run.status == "completed" and result.answer
+

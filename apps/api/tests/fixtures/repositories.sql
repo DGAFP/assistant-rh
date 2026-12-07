@@ -82,5 +82,9 @@ ALTER TABLE public.chat_runs
     ADD COLUMN IF NOT EXISTS v3_aggregation_ms INTEGER,
     ADD COLUMN IF NOT EXISTS v3_selector_ms INTEGER,
     ADD COLUMN IF NOT EXISTS v3_context_building_ms INTEGER,
-    ADD COLUMN IF NOT EXISTS v3_generation_ms INTEGER;
+    ADD COLUMN IF NOT EXISTS v3_generation_ms INTEGER,
+    ADD COLUMN IF NOT EXISTS v3_detected_theme TEXT,
+    ADD COLUMN IF NOT EXISTS dist_after_rerank JSONB,
+    ADD COLUMN IF NOT EXISTS chunk_selection_mode TEXT,
+    ADD COLUMN IF NOT EXISTS turn_index INTEGER;
 ALTER TABLE public.chat_feedbacks ALTER COLUMN ts DROP NOT NULL;
