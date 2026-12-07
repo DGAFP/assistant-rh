@@ -135,7 +135,7 @@ def _answer_cites_article(answer: str, raw_number: str) -> bool:
     codified = _CODIFIED_ARTICLE.match(number)
     if codified:
         prefix, rest = codified.groups()
-        rest_pattern = re.sub(r"\s+", r"\\s+", re.escape(rest))
+        rest_pattern = r"\s+".join(re.escape(part) for part in rest.split())
         if "-" not in rest:
             # Avoid matching ordinary prose like "a 1 mois" for short codes like A1.
             pattern = rf"(?<![A-Za-z0-9]){re.escape(prefix.upper())}[.\s-]*{rest_pattern}(?![A-Za-z0-9-])"

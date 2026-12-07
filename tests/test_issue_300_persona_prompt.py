@@ -17,7 +17,7 @@ from assistant_rh_rag_pipeline.ministry_scope import get_ministry, render_minist
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROMPT_NAME = "system_prompt_persona_gestionnaire_rh.md"
 PROMPT_PATH = REPO_ROOT / "packages/rag-pipeline/src/assistant_rh_rag_pipeline/prompts" / PROMPT_NAME
-MIGRATION_PATH = REPO_ROOT / "supabase/migrations/20260824150000_issue_300_persona_gestionnaire_prompt.sql"
+MIGRATION_PATH = REPO_ROOT / "supabase/migrations/20261207100000_update_persona_gestionnaire_structure.sql"
 
 
 def _prompt() -> str:
@@ -68,7 +68,7 @@ def test_prompt_remains_templated_for_every_ministry(ministry_id: str) -> None:
 
 def test_migration_seeds_exact_prompt_and_is_strictly_additive() -> None:
     sql = MIGRATION_PATH.read_text(encoding="utf-8")
-    match = re.search(r"\$prompt_persona\$\n(?P<prompt>.*?)\n    \$prompt_persona\$", sql, flags=re.DOTALL)
+    match = re.search(r"\$prompt_persona\$\n(?P<prompt>.*?)\n\s*\$prompt_persona\$", sql, flags=re.DOTALL)
 
     assert match is not None
     assert match.group("prompt").strip() == _prompt().strip()

@@ -361,7 +361,13 @@ def test_final_sources_deduplicates_uuid_direct_item_and_avoids_short_code_false
                 "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000099999999",
                 "title": "Code quelconque",
             },
+            {
+                "number": "L512-1 bis",
+                "cid": "LEGIARTI000044421099",
+                "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000044421099",
+                "title": "Code général de la fonction publique",
+            },
         ),
     )
-    sources = final_sources((direct_legifrance, fiche), answer="Selon L. 512\u20111, l'agent a 1 mois de délai.")
-    assert [s.doc_ref for s in sources] == ["00000000-0000-0000-0000-000000000042", "fiche-sp"]
+    sources = final_sources((direct_legifrance, fiche), answer="Selon L. 512\u20111 et L. 512-1 bis, l'agent a 1 mois de délai.")
+    assert [s.doc_ref for s in sources] == ["00000000-0000-0000-0000-000000000042", "fiche-sp", "LEGIARTI000044421099"]
