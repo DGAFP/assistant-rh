@@ -26,10 +26,18 @@ class SectionAggregator:
     # authentique — cf. data-engineering legifrance/summary_rows.py).
     _SUMMARY_CHUNK_SUFFIX = "_r2s"
 
-    def __init__(self, config: SectionAggregationConfig, content_store: ContentStorePort, reranker: RerankerPort):
+    def __init__(
+        self,
+        config: SectionAggregationConfig,
+        content_store: ContentStorePort,
+        reranker: RerankerPort,
+        *,
+        preserve_legifrance_section: bool = False,
+    ):
         self.config = config
         self.content_store = content_store
         self.reranker = reranker
+        self._preserve_legifrance_section = preserve_legifrance_section
 
     @classmethod
     def _standalone_group_key(cls, chunk: RetrievedChunk) -> str:
@@ -228,7 +236,11 @@ class SectionAggregator:
             )
             if ministry_candidate is not None:
                 candidates[-1] = ministry_candidate
-        if len(candidates) > 1 and not any(matches_legifrance(s.publisher, tuple(c.table_source for c in s.chunks)) for s in candidates):
+        if (
+            self._preserve_legifrance_section
+            and len(candidates) > 1
+            and not any(matches_legifrance(s.publisher, tuple(c.table_source for c in s.chunks)) for s in candidates)
+        ):
             legifrance_candidate = next(
                 (s for s in sections[input_k:] if matches_legifrance(s.publisher, tuple(c.table_source for c in s.chunks))),
                 None,
