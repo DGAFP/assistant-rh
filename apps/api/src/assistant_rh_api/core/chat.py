@@ -58,6 +58,7 @@ class ChatService:
 
     def new_context(self, *, sink: EventSinkPort | None = None, cancellation: CancellationPort | None = None) -> RunContext:
         created = self._clock.now().astimezone(timezone.utc)
+        trace_export_enabled = self._trace_exporter is not None and getattr(self._trace_exporter, "enabled", True)
         return RunContext(
             turn_id=self._ids.new_id(),
             trace_id=self._ids.new_id(),
@@ -66,6 +67,7 @@ class ChatService:
             clock=self._clock,
             cancellation=cancellation or Cancellation(),
             sink=sink,
+            trace_export_enabled=trace_export_enabled,
         )
 
     async def _persist(self, run: ChatRun) -> None:

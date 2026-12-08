@@ -51,7 +51,7 @@
     },
     {
       "datasource": { "type": "prometheus", "uid": "$datasource" },
-      "fieldConfig": { "defaults": { "decimals": 0, "unit": "none" }, "overrides": [] },
+      "fieldConfig": { "defaults": { "decimals": 0, "noValue": "0", "unit": "none" }, "overrides": [] },
       "gridPos": { "h": 4, "w": 4, "x": 0, "y": 3 },
       "id": 2,
       "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
@@ -63,7 +63,7 @@
     },
     {
       "datasource": { "type": "prometheus", "uid": "$datasource" },
-      "fieldConfig": { "defaults": { "decimals": 0, "unit": "none" }, "overrides": [] },
+      "fieldConfig": { "defaults": { "decimals": 0, "noValue": "0", "unit": "none" }, "overrides": [] },
       "gridPos": { "h": 4, "w": 4, "x": 4, "y": 3 },
       "id": 3,
       "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
@@ -96,14 +96,18 @@
       "id": 4,
       "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
       "targets": [
-        { "expr": "avg(assistant_rh_feedback_stars_avg{env=~\"$env\",window=\"$window\"})", "instant": true, "refId": "A" }
+        {
+          "expr": "(1 * sum(assistant_rh_feedback_stars_total{env=~\"$env\",window=\"$window\",stars=\"1\"}) + 2 * sum(assistant_rh_feedback_stars_total{env=~\"$env\",window=\"$window\",stars=\"2\"}) + 3 * sum(assistant_rh_feedback_stars_total{env=~\"$env\",window=\"$window\",stars=\"3\"}) + 4 * sum(assistant_rh_feedback_stars_total{env=~\"$env\",window=\"$window\",stars=\"4\"}) + 5 * sum(assistant_rh_feedback_stars_total{env=~\"$env\",window=\"$window\",stars=\"5\"})) / sum(assistant_rh_feedback_stars_total{env=~\"$env\",window=\"$window\"})",
+          "instant": true,
+          "refId": "A"
+        }
       ],
       "title": "Note moyenne (/5)",
       "type": "stat"
     },
     {
       "datasource": { "type": "prometheus", "uid": "$datasource" },
-      "fieldConfig": { "defaults": { "decimals": 0, "unit": "none" }, "overrides": [] },
+      "fieldConfig": { "defaults": { "decimals": 0, "noValue": "0", "unit": "none" }, "overrides": [] },
       "gridPos": { "h": 4, "w": 4, "x": 12, "y": 3 },
       "id": 5,
       "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
@@ -120,7 +124,11 @@
       "id": 6,
       "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
       "targets": [
-        { "expr": "avg(assistant_rh_feedback_evaluation_rate_ratio{env=~\"$env\",window=\"$window\"})", "instant": true, "refId": "A" }
+        {
+          "expr": "sum(assistant_rh_feedback_total{env=~\"$env\",window=\"$window\"}) / clamp_min(sum(assistant_rh_usage_questions_total{env=~\"$env\",window=\"$window\"}), 1)",
+          "instant": true,
+          "refId": "A"
+        }
       ],
       "title": "Taux d'évaluation",
       "type": "stat"

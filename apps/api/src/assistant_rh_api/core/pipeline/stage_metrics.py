@@ -33,6 +33,7 @@ def query_metrics(value: QueryProcessing) -> JsonValue:
         "intent_confidence": value.result.intent_confidence,
         "should_proceed": value.result.should_proceed,
         "needs_legal_search": value.result.needs_legal_search,
+        "theme": value.result.theme,
         "classification_status": value.diagnostics.classification_status,
     }
 

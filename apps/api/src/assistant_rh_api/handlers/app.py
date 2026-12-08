@@ -108,11 +108,17 @@ def create_app(
                 )
             if feedback_service is None:
                 application.state.feedback_service = FeedbackService(FeedbackStore(runtime_database), SystemClock())
-            if reporting_service is None:
-                application.state.reporting_service = ReportingService(ReportingStore(runtime_database), SystemClock())
             if health_probe is None:
                 application.state.health_probe = PostgresHealthProbe(runtime_database)
             async with AsyncExitStack() as resources, anyio.create_task_group() as tasks:
+                if reporting_service is None:
+                    if isinstance(runtime_database, Database):
+                        reporting_database = runtime_database.separate_pool(max_size=2)
+                        resources.push_async_callback(reporting_database.close)
+                        await reporting_database.open()
+                    else:
+                        reporting_database = runtime_database
+                    application.state.reporting_service = ReportingService(ReportingStore(reporting_database), SystemClock())
                 if document_service is None:
                     document_database = runtime_database.separate_pool(max_size=2)
                     resources.push_async_callback(document_database.close)

@@ -224,9 +224,9 @@ async def evaluate(manifest, emit):
     class Captured(RunContext):
         outputs: dict = field(default_factory=dict)
 
-        async def stage(self, name, operation, *, project, measure=None, attempt=""):
+        async def stage(self, name, operation, *, project, measure=None, export=None, attempt=""):
             self.tape.stage = name + ":" + attempt
-            result = await super().stage(name, operation, project=project, measure=measure, attempt=attempt)
+            result = await super().stage(name, operation, project=project, measure=measure, export=export, attempt=attempt)
             if name == "retriever":
                 value = {
                     "chunks": result.chunks,

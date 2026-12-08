@@ -178,10 +178,15 @@ def test_dry_run_reads_scope_but_never_contacts_grist(source, capsys):
     assert not server.calls
 
 
-def test_concurrent_job_skips_and_disconnects(source):
+def test_concurrent_job_skips_and_disconnects(source, monkeypatch, capsys):
     _, server, connection = source
+    monkeypatch.setenv("GRIST_QUESTIONS_TABLE_ID", "Questions")
     connection.execute.side_effect = lambda *args: Mock(fetchone=lambda: {"acquired": False})
-    assert job.reconcile(job.parse_since("2026-08-21"))["status"] == "already_running"
+    assert job.main(["--since", "2026-08-21"]) == 0
+    out = capsys.readouterr().out
+    assert _parse_json_report(out)["status"] == "already_running"
+    assert "feedback_grist_sync_finished environment=production status=already_running" in out
+    assert "questions_status=skipped" in out
     assert not server.calls
     assert connection.execute.call_count == 1
     connection.close.assert_called_once()
@@ -204,6 +209,8 @@ def test_database_failure_is_nonzero_without_leaking_credentials(source, capsys)
     assert "OperationalError" in output
     assert "secret-dsn" not in output
     assert "private feedback" not in output
+    assert "feedback_grist_sync_finished environment=production status=error" in output
+    assert "questions_status=error" in output
     connection.close.assert_called_once()
 
 

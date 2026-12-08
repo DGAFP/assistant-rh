@@ -147,9 +147,9 @@ async def run_candidate(case, stores, *, complete=None):
     ids = iter(("1" * 32, "2" * 32))
 
     class ObservedContext(RunContext):
-        async def stage(self, name, operation, *, project, measure=None, attempt=""):
+        async def stage(self, name, operation, *, project, measure=None, export=None, attempt=""):
             try:
-                result = await super().stage(name, operation, project=project, measure=measure, attempt=attempt)
+                result = await super().stage(name, operation, project=project, measure=measure, export=export, attempt=attempt)
             except Exception as exc:
                 failures.append(exc)
                 raise

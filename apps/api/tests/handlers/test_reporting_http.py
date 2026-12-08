@@ -156,3 +156,18 @@ async def test_reporting_endpoints_validate_inputs():
                 params={"since": "2026-12-03T00:00:00Z", "until": "2026-12-01T00:00:00Z"},
             )
         ).status_code == 422
+        assert (
+            await client.get(
+                "/v1/admin/reporting/export",
+                params={"since": "2026-12-01T00:00:00", "until": "2026-12-02T00:00:00Z"},
+            )
+        ).status_code == 422
+        assert (await client.get("/v1/admin/reporting/export", params={"limit": 10_001})).status_code == 422
+        oversized = '{"grist_questions_sync_enabled": false, "pad": "' + ("x" * 20_000) + '"}'
+        assert (
+            await client.patch(
+                "/v1/admin/reporting/settings",
+                content=oversized,
+                headers={"Content-Type": "application/json"},
+            )
+        ).status_code == 413

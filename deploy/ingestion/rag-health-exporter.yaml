@@ -63,6 +63,8 @@ spec:
             - name: metrics
               containerPort: 9108
           env:
+            - name: APP_ENV
+              value: production
             - name: APP_DB_TARGET
               value: scaleway
             - name: PGSSLMODE
@@ -76,6 +78,11 @@ spec:
             - name: database-ca
               mountPath: /etc/scaleway-ca
               readOnly: true
+          startupProbe:
+            tcpSocket:
+              port: metrics
+            failureThreshold: 12
+            periodSeconds: 5
           readinessProbe:
             httpGet:
               path: /healthz

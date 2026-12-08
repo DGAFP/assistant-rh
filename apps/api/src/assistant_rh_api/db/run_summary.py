@@ -38,7 +38,7 @@ def legacy_summary(run: ChatRun) -> dict:
     query = stages.get("query-processor", {})
     query_out = outputs.get("query-processor", {})
     query_result = query_out.get("result") if isinstance(query_out.get("result"), Mapping) else {}
-    raw_theme = query_result.get("theme")
+    raw_theme = query.get("theme") or query_result.get("theme")
     detected_theme = raw_theme.strip() if isinstance(raw_theme, str) and raw_theme.strip() else None
     retrieval = stages.get("retriever", {})
     aggregation = stages.get("section-aggregator", {})

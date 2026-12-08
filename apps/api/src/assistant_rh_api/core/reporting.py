@@ -9,7 +9,8 @@ from assistant_rh_api.core.models.reporting import QuestionExportPage, Reporting
 from assistant_rh_api.core.ports.reporting import ReportingStorePort
 from assistant_rh_api.core.ports.system import ClockPort
 
-MAX_EXPORT_LIMIT = 50_000
+DEFAULT_EXPORT_LIMIT = 5_000
+MAX_EXPORT_LIMIT = 10_000
 REPORTING_ADMIN_SCOPE = "reporting_admin"
 
 
@@ -39,11 +40,13 @@ class ReportingService:
         since: datetime | None = None,
         until: datetime | None = None,
         ministry: str | None = None,
-        limit: int = MAX_EXPORT_LIMIT,
+        limit: int = DEFAULT_EXPORT_LIMIT,
     ) -> QuestionExportPage:
         self._require_reporting_admin(auth)
         normalized_ministry = ministry.strip().lower() if isinstance(ministry, str) and ministry.strip() else None
         if normalized_ministry is not None and normalized_ministry not in MINISTRIES:
+            raise ReportingQueryInvalid()
+        if (since is not None and since.tzinfo is None) or (until is not None and until.tzinfo is None):
             raise ReportingQueryInvalid()
         if since is not None and until is not None and since > until:
             raise ReportingQueryInvalid()

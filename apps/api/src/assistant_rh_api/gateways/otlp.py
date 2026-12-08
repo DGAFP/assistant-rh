@@ -6,10 +6,13 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from urllib.parse import urlparse
+from datetime import timezone
+from types import MappingProxyType
+from urllib.parse import unquote, urlparse
 
 import httpx
 
@@ -58,7 +61,7 @@ def _resolve_otlp_traces_endpoint(environ: Mapping[str, str]) -> str:
     return f"{base}/v1/traces"
 
 
-def _parse_headers(raw: str) -> dict[str, str]:
+def _parse_headers(raw: str) -> Mapping[str, str]:
     headers = {"Content-Type": "application/json"}
     for part in raw.split(","):
         if "=" not in part:
@@ -66,27 +69,43 @@ def _parse_headers(raw: str) -> dict[str, str]:
         key, value = part.split("=", 1)
         key = key.strip()
         if key:
-            headers[key] = value.strip()
-    return headers
+            headers[key] = unquote(value.strip())
+    return MappingProxyType(headers)
+
+
+def _env_bool(environ: Mapping[str, str], name: str, *, default: bool) -> bool:
+    raw = (environ.get(name) or "").strip().lower()
+    if not raw:
+        return default
+    return raw in {"1", "true", "yes", "on"}
 
 
 @dataclass(frozen=True, slots=True)
 class OtlpTraceSettings:
     enabled: bool = False
     endpoint: str = ""
-    headers: dict[str, str] = field(default_factory=lambda: {"Content-Type": "application/json"}, repr=False)
+    headers: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({"Content-Type": "application/json"}), repr=False)
     service_name: str = "assistant-rh"
     environment: str = ""
+    include_content: bool = True
 
     @classmethod
     def from_environment(cls, environ: Mapping[str, str]) -> OtlpTraceSettings:
-        enabled = (environ.get("RAG_TRACING_ENABLED") or "").strip().lower() in {"1", "true", "yes", "on"}
+        enabled = _env_bool(environ, "RAG_TRACING_ENABLED", default=False)
         endpoint = _resolve_otlp_traces_endpoint(environ)
         headers = _parse_headers((environ.get("OTEL_EXPORTER_OTLP_HEADERS") or "").strip())
         service_name = (environ.get("OTEL_SERVICE_NAME") or "").strip() or "assistant-rh"
         raw_env = (environ.get("APP_ENV") or environ.get("APP_SCALEWAY_ENV") or "").strip().lower()
         environment = "prod" if raw_env == "production" else raw_env
-        return cls(enabled=enabled, endpoint=endpoint, headers=headers, service_name=service_name, environment=environment)
+        include_content = _env_bool(environ, "RAG_TRACING_INCLUDE_CONTENT", default=True)
+        return cls(
+            enabled=enabled,
+            endpoint=endpoint,
+            headers=headers,
+            service_name=service_name,
+            environment=environment,
+            include_content=include_content,
+        )
 
 
 def _otlp_value(value: object) -> dict[str, object]:
@@ -95,6 +114,8 @@ def _otlp_value(value: object) -> dict[str, object]:
     if isinstance(value, int):
         return {"intValue": str(value)}
     if isinstance(value, float):
+        if not math.isfinite(value):
+            return {"stringValue": str(value)}
         return {"doubleValue": value}
     return {"stringValue": str(value)}
 
@@ -103,11 +124,42 @@ def _attrs(values: Mapping[str, object]) -> list[dict[str, object]]:
     return [{"key": key, "value": _otlp_value(value)} for key, value in values.items() if value is not None]
 
 
-def _safe_json(value: object) -> str:
-    text = json.dumps(value if value is not None else {}, ensure_ascii=False, sort_keys=True, default=str)
+_CONTENT_SUMMARY_KEYS = frozenset({"question", "processed_query", "enriched_query", "query", "answer_preview"})
+
+
+def _to_jsonable(value: object, *, include_content: bool = True) -> object:
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, Mapping):
+        result: dict[str, object] = {}
+        for k, v in value.items():
+            key = str(k)
+            if not include_content and key in _CONTENT_SUMMARY_KEYS:
+                result[key] = "[redacted]"
+            else:
+                result[key] = _to_jsonable(v, include_content=include_content)
+        return result
+    if isinstance(value, (list, tuple)):
+        return [_to_jsonable(item, include_content=include_content) for item in value]
+    return str(value)
+
+
+def _safe_json(value: object, *, include_content: bool = True) -> str:
+    payload = _to_jsonable(value if value is not None else {}, include_content=include_content)
+    text = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False)
     if len(text) <= MAX_OTEL_JSON_CHARS:
         return text
     return text[: MAX_OTEL_JSON_CHARS - 3] + "..."
+
+
+def _otlp_status_code(status: str) -> int:
+    if status in {"failed", "error"}:
+        return 2
+    if status == "cancelled":
+        return 0
+    return 1
 
 
 def _evidence_attributes(stage: StageTraceExport) -> dict[str, object]:
@@ -160,16 +212,29 @@ def _evidence_attributes(stage: StageTraceExport) -> dict[str, object]:
     return attrs
 
 
-def build_otlp_payload(trace: RunTraceExport, *, service_name: str = "assistant-rh", environment: str = "") -> dict[str, object]:
+def build_otlp_payload(
+    trace: RunTraceExport,
+    *,
+    service_name: str = "assistant-rh",
+    environment: str = "",
+    include_content: bool = True,
+) -> dict[str, object]:
     trace_id = normalize_trace_id(trace.trace_id or trace.turn_id)
-    now_ns = int(time.time() * 1_000_000_000)
     total_duration_ns = max(
         trace.duration_ms * 1_000_000,
         sum(max(0, stage.duration_ms) for stage in trace.stages) * 1_000_000,
     )
-    cursor_ns = now_ns - total_duration_ns
+    if trace.started_at is not None:
+        started = trace.started_at if trace.started_at.tzinfo is not None else trace.started_at.replace(tzinfo=timezone.utc)
+        cursor_ns = int(started.timestamp()) * 1_000_000_000 + started.microsecond * 1_000
+        end_root_ns = cursor_ns + total_duration_ns
+    else:
+        end_root_ns = time.time_ns()
+        cursor_ns = end_root_ns - total_duration_ns
     root_span_id = _span_id(trace_id, "root")
 
+    root_input = {"question": trace.question_preview} if include_content else {"question": "[redacted]"}
+    root_output = {"answer": trace.answer_preview} if include_content else {"answer": "[redacted]"}
     spans: list[dict[str, object]] = [
         {
             "traceId": trace_id,
@@ -177,7 +242,7 @@ def build_otlp_payload(trace: RunTraceExport, *, service_name: str = "assistant-
             "name": "rag.pipeline",
             "kind": 1,
             "startTimeUnixNano": str(cursor_ns),
-            "endTimeUnixNano": str(max(now_ns, cursor_ns + 1)),
+            "endTimeUnixNano": str(max(end_root_ns, cursor_ns + 1)),
             "attributes": _attrs(
                 {
                     "openinference.span.kind": "CHAIN",
@@ -187,13 +252,13 @@ def build_otlp_payload(trace: RunTraceExport, *, service_name: str = "assistant-
                     "rag.model": trace.model,
                     "rag.status": trace.status,
                     "rag.event_count": len(trace.stages),
-                    "input.value": _safe_json({"question": trace.question_preview}),
-                    "output.value": _safe_json({"answer": trace.answer_preview}),
+                    "input.value": _safe_json(root_input, include_content=include_content),
+                    "output.value": _safe_json(root_output, include_content=include_content),
                     "input.mime_type": "application/json",
                     "output.mime_type": "application/json",
                 }
             ),
-            "status": {"code": 2 if trace.status == "failed" else 1},
+            "status": {"code": _otlp_status_code(trace.status)},
         }
     ]
 
@@ -212,8 +277,8 @@ def build_otlp_payload(trace: RunTraceExport, *, service_name: str = "assistant-
             "rag.ministry": trace.selected_ministry,
             "rag.chunk_ids": ",".join(stage.chunk_ids),
             "rag.source_tables": ",".join(stage.source_tables),
-            "input.value": _safe_json(stage.input_summary),
-            "output.value": _safe_json(stage.output_summary),
+            "input.value": _safe_json(stage.input_summary, include_content=include_content),
+            "output.value": _safe_json(stage.output_summary, include_content=include_content),
             "input.mime_type": "application/json",
             "output.mime_type": "application/json",
             **_evidence_attributes(stage),
@@ -232,7 +297,7 @@ def build_otlp_payload(trace: RunTraceExport, *, service_name: str = "assistant-
                 "startTimeUnixNano": str(event_cursor),
                 "endTimeUnixNano": str(max(end_ns, event_cursor + 1)),
                 "attributes": _attrs(attrs),
-                "status": {"code": 2 if stage.status in {"failed", "error"} else 1, "message": stage.error_message},
+                "status": {"code": _otlp_status_code(stage.status), "message": stage.error_message},
             }
         )
         event_cursor = end_ns
@@ -268,9 +333,14 @@ class OtlpHttpTraceExporter(TraceExporterPort):
         self._max_in_flight = max_in_flight
         self._timeout_seconds = timeout_seconds
         self._in_flight: set[asyncio.Task[None]] = set()
+        self._closed = False
+
+    @property
+    def enabled(self) -> bool:
+        return self._settings.enabled
 
     def export(self, trace: RunTraceExport) -> None:
-        if not self._settings.enabled:
+        if self._closed or not self._settings.enabled:
             return
         if not self._settings.endpoint:
             logger.warning("RAG tracing enabled but no OTLP endpoint is configured")
@@ -286,6 +356,7 @@ class OtlpHttpTraceExporter(TraceExporterPort):
             trace,
             service_name=self._settings.service_name,
             environment=self._settings.environment,
+            include_content=self._settings.include_content,
         )
         task = loop.create_task(self._send(payload), name="rag-otlp-export-" + trace.turn_id)
         self._in_flight.add(task)
@@ -295,7 +366,7 @@ class OtlpHttpTraceExporter(TraceExporterPort):
         try:
             response = await self._client.post(
                 self._settings.endpoint,
-                headers=self._settings.headers,
+                headers=dict(self._settings.headers),
                 content=json.dumps(payload, ensure_ascii=False),
                 timeout=self._timeout_seconds,
             )
@@ -304,6 +375,7 @@ class OtlpHttpTraceExporter(TraceExporterPort):
             logger.warning("RAG trace OTLP export failed (%s)", type(exc).__name__)
 
     async def aclose(self) -> None:
+        self._closed = True
         if not self._in_flight:
             return
         pending = list(self._in_flight)

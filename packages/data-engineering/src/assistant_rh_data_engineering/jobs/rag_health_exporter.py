@@ -146,6 +146,7 @@ _ALLOWED_THEMES = frozenset(
         "temps_de_travail",
         "conges",
         "formation",
+        "apprentis",
         "action_sociale",
         "psc",
         "sante_securite",
@@ -238,7 +239,7 @@ class RagHealthCollector:
         self.schema_sql = quote_identifier(schema)
 
     def collect(self, dsn: str) -> list[MetricSample]:
-        with psycopg.connect(dsn, connect_timeout=5) as conn:
+        with psycopg.connect(dsn, connect_timeout=5, options="-c default_transaction_read_only=on") as conn:
             return self.collect_from_connection(conn)
 
     def collect_from_connection(self, conn: psycopg.Connection) -> list[MetricSample]:
@@ -1111,16 +1112,14 @@ def main() -> int:
         return 0
 
     state = MetricsState(collector.env_label)
-    poll_once(collector, state, dsn)
     stop_event = threading.Event()
+    server = ThreadingHTTPServer((host, port), make_handler(state))
     poll_thread = threading.Thread(
         target=poll_forever,
         args=(collector, state, dsn, max(15, poll_interval_seconds), stop_event),
         daemon=True,
     )
     poll_thread.start()
-
-    server = ThreadingHTTPServer((host, port), make_handler(state))
     logger.info("Serving RAG health metrics on http://%s:%s/metrics", host, port)
     try:
         server.serve_forever()

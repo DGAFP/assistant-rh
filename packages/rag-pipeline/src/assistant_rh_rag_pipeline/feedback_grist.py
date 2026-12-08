@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
@@ -195,7 +196,7 @@ def _build_records(
     timestamp_sources: set[str],
     helpful_source: str,
     stars_source: str,
-    text_id_sources: set[str] = (),
+    text_id_sources: Collection[str] = (),
 ) -> list[dict[str, Any]]:
     if environment not in ENVIRONMENTS:
         raise FeedbackGristError("Environnement source invalide.")
@@ -229,7 +230,7 @@ def _build_records(
         fields["ministry"] = ministry.label if ministry else (ministry_id or "Non renseigné")
         record = {"require": {"environment": environment, id_column: record_id}, "fields": fields}
         if record_id in records and records[record_id] != record:
-            raise FeedbackGristError("Plusieurs lignes sources différentes pour un même feedback : vérifiez la jointure du dashboard.")
+            raise FeedbackGristError(f"Plusieurs lignes sources différentes pour un même identifiant ({id_column}) : vérifiez la jointure source.")
         records[record_id] = record
     return list(records.values())
 

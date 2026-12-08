@@ -1,5 +1,6 @@
 """Admin reporting HTTP endpoints; requires signed reporting_admin delegation."""
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Annotated
 
@@ -7,9 +8,45 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict
 
 from assistant_rh_api.core.errors import DatabaseUnavailable
-from assistant_rh_api.core.reporting import MAX_EXPORT_LIMIT, ReportingService
-from assistant_rh_api.db.run_store import json_data
+from assistant_rh_api.core.models.reporting import QuestionExportRow
+from assistant_rh_api.core.reporting import DEFAULT_EXPORT_LIMIT, ReportingService
 from assistant_rh_api.handlers.auth import Authenticated
+
+
+def _plain_json(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {str(key): _plain_json(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain_json(item) for item in value]
+    return value
+
+
+def _serialize_row(row: QuestionExportRow) -> dict[str, object]:
+    return {
+        "ts": row.ts.isoformat() if row.ts else None,
+        "turn_id": row.turn_id,
+        "session_id": row.session_id,
+        "turn_index": row.turn_index,
+        "user_group": row.user_group,
+        "selected_ministry": row.selected_ministry,
+        "question": row.question,
+        "answer": row.answer,
+        "theme": row.theme,
+        "rag_version": row.rag_version,
+        "chunk_selection_mode": row.chunk_selection_mode,
+        "dist_after_rerank": _plain_json(row.dist_after_rerank),
+        "total_time_ms": row.total_time_ms,
+        "feedback_id": row.feedback_id,
+        "feedback_ts": row.feedback_ts.isoformat() if row.feedback_ts else None,
+        "feedback_stars": row.feedback_stars,
+        "feedback_helpful": row.feedback_helpful,
+        "feedback_reasons_positive": row.feedback_reasons_positive,
+        "feedback_reasons_negative": row.feedback_reasons_negative,
+        "feedback_comment": row.feedback_comment,
+        "feedback_beta_scope": row.feedback_beta_scope,
+        "feedback_error_category": row.feedback_error_category,
+        "feedback_ai_reason": row.feedback_ai_reason,
+    }
 
 
 class ReportingSettingsPatch(BaseModel):
@@ -61,12 +98,12 @@ def create_reporting_router() -> APIRouter:
         since: datetime | None = None,
         until: datetime | None = None,
         ministry: str | None = None,
-        limit: int = MAX_EXPORT_LIMIT,
+        limit: int = DEFAULT_EXPORT_LIMIT,
     ) -> dict:
         page = await service.export_questions(context, since=since, until=until, ministry=ministry, limit=limit)
         response.headers["Cache-Control"] = "no-store"
         return {
-            "rows": [json_data(row) for row in page.rows],
+            "rows": [_serialize_row(row) for row in page.rows],
             "count": len(page.rows),
             "truncated": page.truncated,
         }

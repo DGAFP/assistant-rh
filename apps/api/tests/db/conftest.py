@@ -13,6 +13,7 @@ FEEDBACK_MIGRATION = ROOT / "supabase/migrations/20261007120000_api_individual_i
 ROLES_MIGRATION = ROOT / "supabase/migrations/20261007130000_api_runtime_roles.sql"
 DOCUMENT_MIGRATION = ROOT / "supabase/migrations/20261020120000_api_document_reads.sql"
 AUTH_MIGRATION = ROOT / "supabase/migrations/20260908180029_api_public_auth.sql"
+REPORTING_MIGRATION = ROOT / "supabase/migrations/20261203120000_reporting_settings.sql"
 
 
 @pytest.fixture(scope="session")
@@ -25,6 +26,7 @@ def repository_dsn(synthetic_database_dsn):
         connection.execute(FEEDBACK_MIGRATION.read_text())
         connection.execute(ROLES_MIGRATION.read_text())
         connection.execute(DOCUMENT_MIGRATION.read_text())
+        connection.execute(REPORTING_MIGRATION.read_text())
     return synthetic_database_dsn
 
 

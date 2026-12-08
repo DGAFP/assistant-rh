@@ -158,3 +158,48 @@ async def test_failing_trace_exporter_never_breaks_chat_completion():
     run, result = await svc.complete(ChatInput("assistant-rh", "Question"), auth)
     assert run.status == "completed" and result.answer
 
+
+@pytest.mark.anyio
+async def test_otlp_end_to_end_stage_summaries_are_valid_json_objects_and_selection_decisions_use_indices():
+    from assistant_rh_api.core.chat import ChatService
+    from assistant_rh_api.core.models.context import AggregatedSection
+    from assistant_rh_api.core.models.selection import SelectionDiagnostics, SelectionResult
+    from assistant_rh_api.core.pipeline.trace_export import selection_export
+    from assistant_rh_api.core.rag_configuration import RAGConfigurationService
+    from assistant_rh_api.gateways.otlp import build_otlp_payload
+
+    exported = []
+
+    class RecordingExporter:
+        def export(self, trace):
+            exported.append(trace)
+
+    runtime = Runtime()
+    svc = ChatService(
+        configurations=RAGConfigurationService(runtime.config),
+        pipeline_factory=runtime.service._pipeline_factory,
+        runs=runtime.runs,
+        clock=runtime.clock,
+        ids=runtime.ids if hasattr(runtime, "ids") else runtime.service._ids,
+        trace_exporter=RecordingExporter(),
+        environment="production",
+    )
+    auth = (await service().login("beta", "password", "local")).context
+    await svc.complete(ChatInput("assistant-rh", "Question"), auth)
+    payload = build_otlp_payload(exported[0])
+    spans = payload["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    for span in spans[1:]:
+        attrs = {a["key"]: a["value"].get("stringValue") for a in span["attributes"]}
+        assert isinstance(json.loads(attrs["input.value"]), dict)
+        assert isinstance(json.loads(attrs["output.value"]), dict)
+
+    # Duplicate headings must be distinguished by exact decision index even when decisions is frozen.
+    c0 = AggregatedSection(section_id="", document_id="d1", heading="Introduction", markdown="A", score=0.9, chunks=(), publisher="matte")
+    c1 = AggregatedSection(section_id="", document_id="d2", heading="Introduction", markdown="B", score=0.8, chunks=(), publisher="matte")
+    sel = SelectionResult(
+        sections=(c0,),
+        diagnostics=SelectionDiagnostics(status="selected", reason="keep first", decisions={"kept": [{"idx": 0}], "removed": [{"idx": 1}]}),
+    )
+    stage = selection_export(sel, candidates=(c0, c1))
+    assert [e.selection_state for e in stage.evidence] == ["kept", "removed"]
+

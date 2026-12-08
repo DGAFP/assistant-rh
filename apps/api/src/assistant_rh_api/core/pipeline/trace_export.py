@@ -1,6 +1,7 @@
 """Build bounded, URL-redacted OTLP stage snapshots without mutating DB trace payloads."""
 
-from collections.abc import Sequence
+import math
+from collections.abc import Mapping, Sequence
 
 from assistant_rh_api.core.models.configuration import ConfigValues, JsonValue
 from assistant_rh_api.core.models.context import AggregatedSection, ContextBuildResult, ContextItem, SectionAggregationResult
@@ -64,6 +65,18 @@ def _safe_summary(value: JsonValue) -> JsonValue:
     return trace_payload(value)
 
 
+def _safe_score(value: object) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(numeric):
+        return None
+    return round(numeric, 4)
+
+
 def query_export(processing: QueryProcessing, *, question: str) -> StageTraceExport:
     result = processing.result
     status = "ok" if processing.diagnostics.classification_status != "degraded" else "degraded"
@@ -93,7 +106,7 @@ def retrieval_export(result: RetrievalResult, *, query: str, search_mode: str, t
             section_id=str(chunk.section_id or ""),
             document_id=_chunk_document_id(chunk),
             source=str(chunk.table_source or ""),
-            score=round(float(chunk.score), 4),
+            score=_safe_score(chunk.score),
             preview=bounded_preview(chunk.text, DEFAULT_PREVIEW_CHARS),
         )
         for chunk in result.chunks
@@ -131,7 +144,7 @@ def aggregation_export(result: SectionAggregationResult) -> StageTraceExport:
     tables: set[str] = set()
     for section in result.sections:
         sec_doc = _section_document_id(section)
-        sec_score = round(float(section.score), 4)
+        sec_score = _safe_score(section.score)
         if section.chunks:
             for chunk in section.chunks:
                 cid = str(chunk.chunk_id or "")
@@ -147,7 +160,7 @@ def aggregation_export(result: SectionAggregationResult) -> StageTraceExport:
                         section_id=str(section.section_id or chunk.section_id or ""),
                         document_id=_chunk_document_id(chunk) or sec_doc,
                         source=src,
-                        score=round(float(chunk.score), 4),
+                        score=_safe_score(chunk.score),
                         section_score=sec_score,
                         preview=bounded_preview(chunk.text, DEFAULT_PREVIEW_CHARS),
                     )
@@ -187,8 +200,8 @@ def selection_export(result: SelectionResult, *, candidates: Sequence[Aggregated
     diag = result.diagnostics
     kept_section_ids = {str(s.section_id) for s in result.sections if s.section_id}
     kept_headings = {s.heading for s in result.sections if s.heading}
-    decisions = diag.decisions if isinstance(diag.decisions, dict) else {}
-    kept_indices = {d.get("idx") for d in decisions.get("kept", []) if isinstance(d, dict)} if decisions else None
+    decisions = diag.decisions if isinstance(diag.decisions, Mapping) else {}
+    kept_indices = {d.get("idx") for d in decisions.get("kept", []) if isinstance(d, Mapping)} if decisions else None
     is_disabled = diag.status == "disabled"
 
     entries: list[EvidenceEntry] = []
@@ -209,7 +222,7 @@ def selection_export(result: SelectionResult, *, candidates: Sequence[Aggregated
                 section_id=str(section.section_id or ""),
                 document_id=_section_document_id(section),
                 source=str(section.publisher or ""),
-                score=round(float(section.score), 4),
+                score=_safe_score(section.score),
                 selection_state=state,
                 preview=bounded_preview(section.markdown, DEFAULT_PREVIEW_CHARS),
             )
@@ -253,7 +266,7 @@ def context_export(result: ContextBuildResult) -> StageTraceExport:
                 section_id=str(item.section_id or ""),
                 document_id=_item_document_id(item),
                 source=str(item.publisher or ""),
-                score=round(float(item.score), 4),
+                score=_safe_score(item.score),
                 is_doc_entire=bool(item.metadata.get("is_doc_entire", False)),
                 preview=bounded_preview(item.content, DEFAULT_PREVIEW_CHARS),
             )
@@ -287,7 +300,7 @@ def generation_export(result: GenerationResult, *, items: Sequence[ContextItem])
                 section_id=str(item.section_id or ""),
                 document_id=_item_document_id(item),
                 source=str(item.publisher or ""),
-                score=round(float(item.score), 4),
+                score=_safe_score(item.score),
                 is_doc_entire=bool(item.metadata.get("is_doc_entire", False)),
                 preview=bounded_preview(item.content, DEFAULT_PREVIEW_CHARS),
             )

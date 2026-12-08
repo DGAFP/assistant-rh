@@ -1,4 +1,4 @@
-"""Pure domain values for best-effort OTLP RAG trace export (zero user PII)."""
+"""Pure domain values for best-effort OTLP RAG trace export (zero user identity PII)."""
 
 from dataclasses import dataclass
 from datetime import datetime

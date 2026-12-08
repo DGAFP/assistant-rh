@@ -80,8 +80,8 @@ async def capture_case(row, database, client, environment, today):
     config_store = RecordedStore("config", ConfigStore(database), stores)
 
     class ObservedContext(RunContext):
-        async def stage(self, name, operation, *, project, measure=None, attempt=""):
-            result = await super().stage(name, operation, project=project, measure=measure, attempt=attempt)
+        async def stage(self, name, operation, *, project, measure=None, export=None, attempt=""):
+            result = await super().stage(name, operation, project=project, measure=measure, export=export, attempt=attempt)
             if name == "configuration":
                 snapshot.update(result.config.value.to_dict())
             else:

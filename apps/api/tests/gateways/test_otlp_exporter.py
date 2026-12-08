@@ -156,3 +156,50 @@ async def test_otlp_exporter_posts_non_blocking_and_swallows_endpoint_failures()
         fail_exporter.export(trace)
         await asyncio.sleep(0)
         await fail_exporter.aclose()
+
+        # Late export after aclose() must be ignored.
+        ok_exporter.export(trace)
+        assert len(ok_exporter._in_flight) == 0
+
+
+def test_build_otlp_payload_serializes_mapping_proxy_as_json_respects_started_at_cancelled_and_content_toggle() -> None:
+    from types import MappingProxyType
+
+    started = datetime(2026, 12, 3, 12, 0, 0, 500_000, tzinfo=timezone.utc)
+    trace = RunTraceExport(
+        turn_id="e" * 32,
+        trace_id="f" * 32,
+        environment="prod",
+        selected_ministry="matte",
+        model="assistant-rh-matte",
+        status="cancelled",
+        started_at=started,
+        duration_ms=250,
+        question_preview="Question confidentielle",
+        answer_preview="Réponse confidentielle",
+        stages=(
+            StageTraceExport(
+                stage="query-processor",
+                duration_ms=100,
+                status="cancelled",
+                input_summary=MappingProxyType({"question": "Question confidentielle", "nested": MappingProxyType({"k": 1})}),
+                output_summary=MappingProxyType({"processed_query": "Requête", "theme": "conges", "score": float("nan")}),
+            ),
+        ),
+    )
+    payload = build_otlp_payload(trace, include_content=False)
+    spans = payload["resourceSpans"][0]["scopeSpans"][0]["spans"]
+    expected_start = str(int(started.timestamp()) * 1_000_000_000 + started.microsecond * 1_000)
+    assert spans[0]["startTimeUnixNano"] == expected_start
+    assert spans[0]["status"]["code"] == 0
+    assert spans[1]["status"]["code"] == 0
+
+    root_attrs = _attrs_dict(spans[0])
+    assert json.loads(str(root_attrs["input.value"])) == {"question": "[redacted]"}
+    assert json.loads(str(root_attrs["output.value"])) == {"answer": "[redacted]"}
+
+    stage_attrs = _attrs_dict(spans[1])
+    parsed_in = json.loads(str(stage_attrs["input.value"]))
+    parsed_out = json.loads(str(stage_attrs["output.value"]))
+    assert isinstance(parsed_in, dict) and parsed_in == {"nested": {"k": 1}, "question": "[redacted]"}
+    assert isinstance(parsed_out, dict) and parsed_out == {"processed_query": "[redacted]", "score": None, "theme": "conges"}

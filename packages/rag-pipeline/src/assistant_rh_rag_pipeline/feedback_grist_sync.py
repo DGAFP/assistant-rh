@@ -19,7 +19,9 @@ from .feedback_grist import (
     FeedbackGristError,
     build_feedback_records,
     build_question_records,
+    feedback_columns,
     feedback_source_environment,
+    question_columns,
 )
 from .feedback_source import FEEDBACK_SELECT, QUESTIONS_SELECT
 
@@ -82,7 +84,11 @@ def reconcile(
         row_factory=dict_row,
     ) as connection:
         if not connection.execute("SELECT pg_try_advisory_lock(%s) AS acquired", (SYNC_LOCK,)).fetchone()["acquired"]:
-            return {"status": "already_running", "environment": environment}
+            return {
+                "status": "already_running",
+                "environment": environment,
+                "questions_status": "skipped" if config.questions_table_id else "not_configured",
+            }
         rows = connection.execute(FEEDBACK_SELECT + " WHERE f.ts >= %s ORDER BY f.ts, f.id", (cutoff,)).fetchall()
         data = pd.DataFrame(rows)
         # Validate even in dry-run mode, without contacting Grist.
@@ -96,10 +102,12 @@ def reconcile(
                 questions_status = "disabled_by_admin"
             else:
                 if window_hours > 0:
-                    window_cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=window_hours)
+                    window_cutoff_aware = datetime.now(timezone.utc) - timedelta(hours=window_hours)
+                    window_cutoff = window_cutoff_aware.replace(tzinfo=None)
                     question_rows = connection.execute(
-                        QUESTIONS_SELECT + " WHERE r.ts >= %s AND (r.ts >= %s OR f.ts >= %s) ORDER BY r.ts, r.turn_id",
-                        (cutoff, window_cutoff, window_cutoff),
+                        QUESTIONS_SELECT
+                        + " WHERE r.ts >= %s AND (r.ts >= %s OR f.ts >= %s OR f.ai_analyzed_at >= %s) ORDER BY r.ts, r.turn_id",
+                        (cutoff, window_cutoff, window_cutoff, window_cutoff_aware),
                     ).fetchall()
                 else:
                     question_rows = connection.execute(
@@ -123,12 +131,20 @@ def reconcile(
             return {**report, "status": "dry_run"}
 
         client = FeedbackGristClient(config)
-        result = client.sync(data, environment)
+        result = client.sync_records(
+            records,
+            table_id=config.table_id,
+            expected_columns=feedback_columns(),
+        )
         synced = result.synced
         errors: list[str] = [result.error] if result.error else []
 
         if questions_status == "pending":
-            q_result = client.sync_questions(questions_data, environment)
+            q_result = client.sync_records(
+                questions_records,
+                table_id=config.questions_table_id,
+                expected_columns=question_columns(),
+            )
             report["questions_synced"] = q_result.synced
             if q_result.error:
                 report["questions_status"] = "error"
@@ -144,14 +160,23 @@ def reconcile(
         return out
 
 
+def _fallback_environment() -> str:
+    try:
+        return feedback_source_environment()
+    except Exception:
+        return "unknown"
+
+
 def _safe_status_line(report: dict) -> str:
+    env = report.get("environment") or _fallback_environment()
+    questions_status = report.get("questions_status") or ("error" if report.get("status") == "error" else "not_configured")
     return (
         "feedback_grist_sync_finished"
-        f" environment={report.get('environment', 'unknown')}"
+        f" environment={env}"
         f" status={report.get('status', 'error')}"
         f" feedbacks_total={int(report.get('total', 0) or 0)}"
         f" feedbacks_synced={int(report.get('synced', 0) or 0)}"
-        f" questions_status={report.get('questions_status', 'unknown')}"
+        f" questions_status={questions_status}"
         f" questions_total={int(report.get('questions_total', 0) or 0)}"
         f" questions_synced={int(report.get('questions_synced', 0) or 0)}"
     )
@@ -173,10 +198,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         report = reconcile(args.since, dry_run=args.dry_run, questions_window_hours=args.questions_window_hours)
     except FeedbackGristError as exc:
-        report = {"status": "error", "error": str(exc)}
+        report = {"status": "error", "environment": _fallback_environment(), "questions_status": "error", "error": str(exc)}
     except Exception as exc:
         # DB/provider exceptions can contain DSNs, queries or feedback content.
-        report = {"status": "error", "error": f"Échec de synchronisation ({type(exc).__name__})."}
+        report = {
+            "status": "error",
+            "environment": _fallback_environment(),
+            "questions_status": "error",
+            "error": f"Échec de synchronisation ({type(exc).__name__}).",
+        }
     print(json.dumps(report, ensure_ascii=False))
     print(_safe_status_line(report))
     return 1 if report["status"] == "error" else 0

@@ -71,7 +71,7 @@ FROM chat_runs r
 LEFT JOIN (
     SELECT
         id, ts, turn_id, stars, helpful, reasons_positive, reasons_negative,
-        comment, beta_scope, theme, error_category, ai_reason,
+        comment, beta_scope, theme, error_category, ai_reason, ai_analyzed_at,
         ROW_NUMBER() OVER (PARTITION BY turn_id ORDER BY ts DESC NULLS LAST, id DESC) AS _rn
     FROM chat_feedbacks
     WHERE turn_id IS NOT NULL

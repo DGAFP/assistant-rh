@@ -1,6 +1,7 @@
 """Request-owned execution state and values shared by non-stream and streaming execution."""
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -15,6 +16,8 @@ from assistant_rh_api.core.models.tracing import StageTraceExport
 from assistant_rh_api.core.observability import Observation, observe
 from assistant_rh_api.core.ports.system import ClockPort
 from assistant_rh_api.core.trace_values import attempt_trace, trace_payload
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +70,7 @@ class RunContext:
     clock: ClockPort
     cancellation: CancellationPort = field(default_factory=Cancellation)
     sink: EventSinkPort | None = None
+    trace_export_enabled: bool = False
     events: list[TraceEvent] = field(default_factory=list)
     export_stages: list[StageTraceExport] = field(default_factory=list)
     diagnostics: dict[str, JsonValue] = field(default_factory=dict)
@@ -137,7 +141,7 @@ class RunContext:
                     error_type="cancelled" if status == "cancelled" else "stage_failed",
                 )
             )
-            if export is not None:
+            if export is not None and self.trace_export_enabled:
                 self.export_stages.append(
                     StageTraceExport(
                         stage=name,
@@ -165,8 +169,11 @@ class RunContext:
                 metrics=trace_payload(measure(result)) if measure is not None else None,
             )
         )
-        if export is not None:
-            self.export_stages.append(replace(export(result), duration_ms=elapsed_ms, attempt_name=attempt))
+        if export is not None and self.trace_export_enabled:
+            try:
+                self.export_stages.append(replace(export(result), duration_ms=elapsed_ms, attempt_name=attempt))
+            except Exception as exc:
+                logger.warning("RAG stage trace export skipped (stage=%s, error=%s)", name, type(exc).__name__)
         observe(Observation("stage", name, "ok", max(0, self.clock.monotonic() - start)))
         await self.publish(name, "completed", attempt)
         return result
