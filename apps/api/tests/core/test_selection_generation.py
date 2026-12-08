@@ -618,3 +618,23 @@ async def test_selector_does_not_force_low_score_or_all_rejected_ministry_sectio
     )
     rejected_result = await rejected.select("q", low_score_candidates, "mi", today="2026-12-07")
     assert rejected_result.all_rejected and rejected_result.sections == ()
+
+
+async def test_selector_preserves_top_legifrance_section_when_enabled():
+    candidates = (
+        AggregatedSection("s0", "Service Public", "Texte SP", (), 0.9, publisher="Service-Public"),
+        AggregatedSection("s1", "Fiche MI", "Texte MI", (), 0.7, publisher="Ministère de l'Intérieur"),
+        AggregatedSection("s2", "Article L332-4", "Texte CGFP", (), 0.5, publisher="Légifrance"),
+    )
+    llm = LLM('{"selected_ids": [0, 1], "reason": "pertinent"}')
+    selector = ContextSelector(
+        SelectorConfig(enabled=True),
+        Prompts(),
+        PackagedPromptStore(),
+        llm,
+        preserve_ministry_section=True,
+        preserve_legifrance_section=True,
+    )
+    result = await selector.select("q", candidates, "mi", today="2026-12-08")
+    assert [s.section_id for s in result.sections] == ["s0", "s1", "s2"]
+    assert result.diagnostics.decisions["preserved_legifrance_section"]["section_id"] == "s2"

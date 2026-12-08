@@ -146,6 +146,48 @@ def _answer_cites_article(answer: str, raw_number: str) -> bool:
     return bool(re.search(pattern, normalized_answer, flags=re.IGNORECASE))
 
 
+_TITLE_CODIFIED_ARTICLE = re.compile(
+    r"(?<![A-Za-z0-9])((?:LO|L|R|D|A)[.\s-]*[0-9]+-[0-9A-Za-z-]+(?:\s+(?:bis|ter|quater|quinquies))?)(?![A-Za-z0-9-])",
+    re.IGNORECASE,
+)
+_TITLE_ARTICLE_RANGE = re.compile(
+    r"(?<![A-Za-z0-9])((?:LO|L|R|D|A)[.\s-]*[0-9]+-)([0-9]+)\s+[àa]\s+(?:(?:LO|L|R|D|A)[.\s-]*[0-9]+-)?([0-9]+)(?![A-Za-z0-9-])",
+    re.IGNORECASE,
+)
+_TITLE_TEXT_NUMBER = re.compile(r"\b(?:d[ée]cret|loi|ordonnance)\s+n[°º]?\s*([0-9]{2,4}-[0-9]+)\b", re.IGNORECASE)
+_LEGIFRANCE_URL_CID = re.compile(r"/(LEGIARTI[0-9]+|JORFARTI[0-9]+|LEGISCTA[0-9]+|LEGITEXT[0-9]+|JORFTEXT[0-9]+)(?=/|$)", re.IGNORECASE)
+
+
+def _extract_url_cid(public_url: str) -> str:
+    matches = _LEGIFRANCE_URL_CID.findall(public_url)
+    return matches[-1].upper() if matches else ""
+
+
+def _answer_cites_legal_reference(answer: str, ref: Mapping[str, object]) -> bool:
+    number = str(ref.get("number") or "").strip()
+    if number:
+        return _answer_cites_article(answer, number)
+    normalized_answer = answer.translate(_UNICODE_DASHES)
+    raw_title = str(ref.get("titre") or ref.get("title") or ref.get("text") or "").strip().translate(_UNICODE_DASHES)
+    for match in _TITLE_CODIFIED_ARTICLE.finditer(raw_title):
+        if _answer_cites_article(normalized_answer, match.group(1)):
+            return True
+    for match in _TITLE_ARTICLE_RANGE.finditer(raw_title):
+        prefix, start_s, end_s = match.groups()
+        start_i, end_i = int(start_s), int(end_s)
+        if 0 <= end_i - start_i <= 20:
+            for num in range(start_i, end_i + 1):
+                if _answer_cites_article(normalized_answer, f"{prefix}{num}"):
+                    return True
+    decret_number = str(ref.get("decret_number") or "").strip().translate(_UNICODE_DASHES)
+    if decret_number and re.search(rf"(?<![0-9]){re.escape(decret_number)}(?![0-9])", normalized_answer):
+        return True
+    for match in _TITLE_TEXT_NUMBER.finditer(raw_title):
+        if re.search(rf"(?<![0-9]){re.escape(match.group(1))}(?![0-9])", normalized_answer):
+            return True
+    return False
+
+
 def _iter_legal_references(item: ContextItem) -> list[Mapping[str, object]]:
     refs = item.references_juridiques
     if not refs:
@@ -188,7 +230,7 @@ def final_sources(items: tuple[ContextItem, ...], *, answer: str | None = None) 
         if reference in seen:
             continue
         seen.add(reference)
-        item_cid = str(metadata.get("cid") or "").strip()
+        item_cid = str(metadata.get("cid") or "").strip() or _extract_url_cid(public_url)
         if item_cid:
             seen.add(item_cid)
         url_key = _normalize_url_key(public_url)
@@ -212,10 +254,10 @@ def final_sources(items: tuple[ContextItem, ...], *, answer: str | None = None) 
                 hostname = urlsplit(public_url).hostname
                 if hostname not in {"www.legifrance.gouv.fr", "legifrance.gouv.fr"}:
                     continue
-                number = str(ref.get("number") or "").strip()
-                if not number or not _answer_cites_article(body, number):
+                if not _answer_cites_legal_reference(body, ref):
                     continue
-                cid = str(ref.get("cid") or "").strip()
+                number = str(ref.get("number") or "").strip()
+                cid = str(ref.get("cid") or "").strip() or _extract_url_cid(public_url)
                 reference = cid or ("source-" + sha256(f"Légifrance\n{number}\n{public_url}".encode()).hexdigest())
                 url_key = _normalize_url_key(public_url)
                 if reference in seen or (url_key and url_key in seen_urls):
@@ -223,8 +265,8 @@ def final_sources(items: tuple[ContextItem, ...], *, answer: str | None = None) 
                 seen.add(reference)
                 if url_key:
                     seen_urls.add(url_key)
-                raw_title = str(ref.get("title") or ref.get("text") or "").strip()
-                title = _format_legifrance_title(number, raw_title)
+                raw_title = str(ref.get("title") or ref.get("titre") or ref.get("text") or "").strip()
+                title = _format_legifrance_title(number, raw_title) if number else (raw_title or "Texte de référence")
                 sources.append(
                     RunSource(
                         doc_ref=reference,

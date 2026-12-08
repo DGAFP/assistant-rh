@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from assistant_rh_api.core.errors import InferenceFailure
-from assistant_rh_api.core.ministry_policy import matches_ministry
+from assistant_rh_api.core.ministry_policy import matches_legifrance, matches_ministry
 from assistant_rh_api.core.models.configuration import ConfigValues
 from assistant_rh_api.core.models.context import AggregatedSection
 from assistant_rh_api.core.models.inference import ChatRequest, Message
@@ -108,6 +108,9 @@ class ContextSelector:
         preserve_ministry_section: bool = False,
         preserve_ministry_top_k: int = 5,
         preserve_ministry_min_score: float = 0.3,
+        preserve_legifrance_section: bool = False,
+        preserve_legifrance_top_k: int = 8,
+        preserve_legifrance_min_score: float = 0.3,
     ) -> None:
         self._config = config
         self._prompts = prompts
@@ -116,6 +119,9 @@ class ContextSelector:
         self._preserve_ministry_section = preserve_ministry_section
         self._preserve_ministry_top_k = preserve_ministry_top_k
         self._preserve_ministry_min_score = preserve_ministry_min_score
+        self._preserve_legifrance_section = preserve_legifrance_section
+        self._preserve_legifrance_top_k = preserve_legifrance_top_k
+        self._preserve_legifrance_min_score = preserve_legifrance_min_score
 
     async def select(self, query: str, sections: Sequence[AggregatedSection], ministry: str | None = None, *, today: str) -> SelectionResult:
         candidates = tuple(sections)
@@ -179,6 +185,22 @@ class ContextSelector:
                     served.append(i)
                     preserved_ministry_id = i
                     break
+        preserved_legifrance_id: int | None = None
+        if (
+            self._preserve_legifrance_section
+            and served
+            and not any(matches_legifrance(candidates[i].publisher, tuple(c.table_source for c in candidates[i].chunks)) for i in served)
+        ):
+            top_window = min(len(candidates), max(self._preserve_legifrance_top_k, 0))
+            for i in range(top_window):
+                if (
+                    i not in served
+                    and matches_legifrance(candidates[i].publisher, tuple(c.table_source for c in candidates[i].chunks))
+                    and candidates[i].score >= self._preserve_legifrance_min_score
+                ):
+                    served.append(i)
+                    preserved_legifrance_id = i
+                    break
         served_set = set(served)
         decisions: dict[str, Any] = {
             "kept": tuple(_decision_entry(i, candidates[i]) for i in served),
@@ -189,4 +211,6 @@ class ContextSelector:
             decisions["topped_up_to_min"] = {"floor": self._config.min_kept_sections, "selected_by_llm": len(selected), "served": topped_up_count}
         if preserved_ministry_id is not None:
             decisions["preserved_ministry_section"] = _decision_entry(preserved_ministry_id, candidates[preserved_ministry_id])
+        if preserved_legifrance_id is not None:
+            decisions["preserved_legifrance_section"] = _decision_entry(preserved_legifrance_id, candidates[preserved_legifrance_id])
         return SelectionResult(tuple(candidates[i] for i in served), replace(diagnostics, decisions=decisions))
