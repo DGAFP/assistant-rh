@@ -84,14 +84,19 @@ async def test_search_raw_lanes_and_deterministic_ties(corpus, source, mode):
 
 
 async def test_vector_provider_columns_and_transaction_local_probes(corpus):
+    async with corpus.transaction(read_only=True) as connection:
+        await connection.execute("SELECT '[1]'::vector")
+        original_probes = (await (await connection.execute("SHOW ivfflat.probes")).fetchone())[0]
+    assert original_probes != "17"
     store = SearchStore(corpus)
     request = SearchRequest("matte", "vector", embedding=(0.0, 1.0, 0.0), probes=17)
     assert (await store.search(request))[0].score == 0.0
     assert (await store.search(replace(request, embedding_model="bge_scaleway")))[0].score == 1.0
     assert (await store.search(replace(request, probes=0)))[0].score == 0.0
     async with corpus.transaction() as connection:
+        await connection.execute("SELECT '[1]'::vector")
         cursor = await connection.execute("SHOW ivfflat.probes")
-        assert (await cursor.fetchone())[0] == "1"
+        assert (await cursor.fetchone())[0] == original_probes
 
 
 async def test_legacy_and_partial_service_public_relations(corpus, repository_dsn):

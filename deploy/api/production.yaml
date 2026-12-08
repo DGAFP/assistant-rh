@@ -1,4 +1,6 @@
 # Reviewed target overrides; shared resource defaults stay in values.yaml.
 environment: production
+tracing:
+  enabled: true
 image:
   repository: rg.fr-par.scw.cloud/assistant-rh-production/assistant-rh-api

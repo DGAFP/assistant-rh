@@ -26,6 +26,7 @@ MAX_LIFETIME_SECONDS = 120
 CLOCK_SKEW_SECONDS = 30
 MAX_MODELS = 16
 DEFAULT_AUDIENCE = "assistant-rh-api"
+ALLOWED_DELEGATION_SCOPES = frozenset({"reporting_admin"})
 
 SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
 KEY_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
@@ -161,6 +162,14 @@ class SignedDelegations:
         audit = claims.get("audit_session", "")
         if not isinstance(audit, str) or (audit and not AUDIT_HASH.fullmatch(audit)):
             return None
+        raw_scopes = claims.get("scopes", [])
+        if (
+            not isinstance(raw_scopes, list)
+            or len(raw_scopes) > len(ALLOWED_DELEGATION_SCOPES)
+            or any(not isinstance(scope, str) or scope not in ALLOWED_DELEGATION_SCOPES for scope in raw_scopes)
+            or len(set(raw_scopes)) != len(raw_scopes)
+        ):
+            return None
         return Delegation(
             user_id=UUID(subject),
             allowed_ministries=tuple(sorted(m for m in ministries if m is not None)),
@@ -169,4 +178,5 @@ class SignedDelegations:
             key_id=kid,
             audit_session_hash=audit,
             token_id=jti,
+            scopes=tuple(sorted(raw_scopes)),
         )

@@ -113,11 +113,72 @@ METRIC_HELP = {
     "assistant_rh_rag_last_successful_poll_timestamp_seconds": "Unix timestamp of the last successful database polling attempt.",
     "assistant_rh_rag_poll_duration_seconds": "Duration of the last database polling attempt.",
     "assistant_rh_rag_poll_errors_total": "Total database polling errors since exporter startup.",
+    "assistant_rh_usage_questions_total": "Total chat questions asked by window and ministry.",
+    "assistant_rh_usage_unique_users": "Distinct anonymized user sessions or authors by window.",
+    "assistant_rh_usage_questions_by_theme": "Total chat questions by window and detected theme.",
+    "assistant_rh_feedback_total": "Total user feedbacks submitted by window and ministry.",
+    "assistant_rh_feedback_stars_total": "Feedback rating distribution (1 to 5 stars) by window.",
+    "assistant_rh_feedback_stars_avg": "Average feedback rating (1 to 5 scale) by window.",
+    "assistant_rh_feedback_evaluation_rate_ratio": "Share of questions that received a feedback by window.",
+    "assistant_rh_feedback_reasons_total": "Feedback reason counts by window, polarity, and reason.",
+    "assistant_rh_feedback_error_categories_total": "Automated feedback error category counts by window.",
 }
 
 METRIC_TYPES = {
     "assistant_rh_rag_poll_errors_total": "counter",
 }
+
+
+_USAGE_WINDOWS: tuple[tuple[str, str | None], ...] = (
+    ("24h", "24 hours"),
+    ("7d", "7 days"),
+    ("30d", "30 days"),
+    ("all", None),
+)
+_ALLOWED_MINISTRIES = frozenset({"matte", "masa", "mi", "mso", "unknown"})
+_ALLOWED_THEMES = frozenset(
+    {
+        "recrutement",
+        "typologie_contrats",
+        "remuneration",
+        "renouvellement_mobilite",
+        "fin_contrat_licenciement",
+        "temps_de_travail",
+        "conges",
+        "formation",
+        "apprentis",
+        "action_sociale",
+        "psc",
+        "sante_securite",
+        "retraite",
+        "deontologie",
+        "autre",
+        "unknown",
+    }
+)
+_ALLOWED_POSITIVE_REASONS = frozenset({"clair", "claire", "utile", "pertinent", "complet", "precis", "précis", "rapide"})
+_ALLOWED_NEGATIVE_REASONS = frozenset(
+    {"confus", "elements_faux", "éléments_faux", "non_pertinent", "incomplet", "incomplète", "sources_manquantes"}
+)
+_ALLOWED_ERROR_CATEGORIES = frozenset(
+    {
+        "retrieval_issue",
+        "candidate_cut",
+        "selector_misunderstanding",
+        "selector_wrong_priority",
+        "generator_hallucination",
+        "generator_incomplete",
+        "generator_wrong_interpretation",
+        "missing_document",
+        "chunk_quality",
+        "other",
+    }
+)
+
+
+def _bounded_label(value: Any, allowed: frozenset[str], default: str = "unknown") -> str:
+    normalized = normalize_label_value(value, default=default)
+    return normalized if normalized in allowed else "other"
 
 
 def quote_identifier(value: str) -> str:
@@ -178,7 +239,7 @@ class RagHealthCollector:
         self.schema_sql = quote_identifier(schema)
 
     def collect(self, dsn: str) -> list[MetricSample]:
-        with psycopg.connect(dsn, connect_timeout=5) as conn:
+        with psycopg.connect(dsn, connect_timeout=5, options="-c default_transaction_read_only=on") as conn:
             return self.collect_from_connection(conn)
 
     def collect_from_connection(self, conn: psycopg.Connection) -> list[MetricSample]:
@@ -208,6 +269,7 @@ class RagHealthCollector:
             samples.extend(self._integrity_metrics(conn, columns, table_spec))
 
         samples.extend(self._trace_metrics(conn, columns, now))
+        samples.extend(self._usage_and_feedback_metrics(conn, columns))
         samples.extend(self._ingestion_metrics(conn, columns))
         samples.extend(self._eval_metrics(conn, columns))
 
@@ -297,6 +359,7 @@ class RagHealthCollector:
         return samples
 
     def _load_columns(self, conn: psycopg.Connection) -> dict[str, set[str]]:
+        inspected_tables = [*EXPECTED_TABLES, "chat_runs", "chat_feedbacks"]
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -305,7 +368,7 @@ class RagHealthCollector:
                 WHERE table_schema = %s
                   AND table_name = ANY(%s)
                 """,
-                (self.schema, list(EXPECTED_TABLES)),
+                (self.schema, inspected_tables),
             )
             rows = cur.fetchall()
         columns: dict[str, set[str]] = {}
@@ -517,6 +580,206 @@ class RagHealthCollector:
         if timestamp is not None:
             samples.append(metric("assistant_rh_rag_trace_last_event_timestamp_seconds", self.env_label, timestamp))
             samples.append(metric("assistant_rh_rag_trace_freshness_seconds", self.env_label, max(0, now - timestamp)))
+        return samples
+
+    def _usage_and_feedback_metrics(self, conn: psycopg.Connection, columns: dict[str, set[str]]) -> list[MetricSample]:
+        run_cols = columns.get("chat_runs", set())
+        if not {"turn_id", "ts", "selected_ministry"}.issubset(run_cols):
+            return []
+
+        samples: list[MetricSample] = []
+        user_candidates = [
+            f'NULLIF(TRIM("{col}"::text), \'\')'
+            for col in ("author_user_id", "api_session_hash", "session_id", "conversation_id")
+            if col in run_cols
+        ]
+        user_expr = f"COALESCE({', '.join(user_candidates)})" if user_candidates else "NULL::text"
+
+        fb_cols = columns.get("chat_feedbacks", set())
+        has_feedbacks = {"id", "ts", "turn_id", "stars"}.issubset(fb_cols)
+
+        for window, interval in _USAGE_WINDOWS:
+            run_where = f"WHERE r.\"ts\" >= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - interval '{interval}'" if interval else ""
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT COALESCE(NULLIF(LOWER(TRIM(r."selected_ministry"::text)), ''), 'unknown') AS ministry, COUNT(*)
+                    FROM {self.schema_sql}."chat_runs" r
+                    {run_where}
+                    GROUP BY 1
+                    """
+                )
+                ministry_rows = cur.fetchall()
+            by_ministry: dict[str, int] = {}
+            total_questions = 0
+            for raw_ministry, count in ministry_rows:
+                ministry = _bounded_label(raw_ministry, _ALLOWED_MINISTRIES)
+                n = int(count or 0)
+                by_ministry[ministry] = by_ministry.get(ministry, 0) + n
+                total_questions += n
+            for ministry, count in by_ministry.items():
+                samples.append(metric("assistant_rh_usage_questions_total", self.env_label, count, window=window, ministry=ministry))
+
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT COUNT(DISTINCT {user_expr})
+                    FROM {self.schema_sql}."chat_runs" r
+                    {run_where}
+                    """
+                )
+                unique_row = cur.fetchone()
+            samples.append(metric("assistant_rh_usage_unique_users", self.env_label, int((unique_row[0] if unique_row else 0) or 0), window=window))
+
+            if "v3_detected_theme" in run_cols:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        f"""
+                        SELECT COALESCE(NULLIF(LOWER(TRIM(r."v3_detected_theme"::text)), ''), 'unknown'), COUNT(*)
+                        FROM {self.schema_sql}."chat_runs" r
+                        {run_where}
+                        GROUP BY 1
+                        """
+                    )
+                    theme_rows = cur.fetchall()
+                by_theme: dict[str, int] = {}
+                for raw_theme, count in theme_rows:
+                    theme = _bounded_label(raw_theme, _ALLOWED_THEMES)
+                    by_theme[theme] = by_theme.get(theme, 0) + int(count or 0)
+                for theme, count in by_theme.items():
+                    samples.append(metric("assistant_rh_usage_questions_by_theme", self.env_label, count, window=window, theme=theme))
+
+            if not has_feedbacks:
+                continue
+
+            fb_where = f"WHERE f.\"ts\" >= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - interval '{interval}'" if interval else ""
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT COALESCE(NULLIF(LOWER(TRIM(r."selected_ministry"::text)), ''), 'unknown'), COUNT(*)
+                    FROM {self.schema_sql}."chat_feedbacks" f
+                    LEFT JOIN {self.schema_sql}."chat_runs" r ON r."turn_id" = f."turn_id"
+                    {fb_where}
+                    GROUP BY 1
+                    """
+                )
+                fb_ministry_rows = cur.fetchall()
+            fb_by_ministry: dict[str, int] = {}
+            for raw_ministry, count in fb_ministry_rows:
+                ministry = _bounded_label(raw_ministry, _ALLOWED_MINISTRIES)
+                fb_by_ministry[ministry] = fb_by_ministry.get(ministry, 0) + int(count or 0)
+            for ministry, count in fb_by_ministry.items():
+                samples.append(metric("assistant_rh_feedback_total", self.env_label, count, window=window, ministry=ministry))
+
+            star_filter = 'f."stars" BETWEEN 0 AND 4'
+            star_where = f"{fb_where} AND {star_filter}" if fb_where else f"WHERE {star_filter}"
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT (f."stars" + 1)::int, COUNT(*)
+                    FROM {self.schema_sql}."chat_feedbacks" f
+                    {star_where}
+                    GROUP BY 1
+                    """
+                )
+                star_rows = cur.fetchall()
+                cur.execute(
+                    f"""
+                    SELECT AVG(f."stars" + 1.0)
+                    FROM {self.schema_sql}."chat_feedbacks" f
+                    {star_where}
+                    """
+                )
+                avg_row = cur.fetchone()
+            star_counts = {str(star): 0 for star in range(1, 6)}
+            for star, count in star_rows:
+                if star in (1, 2, 3, 4, 5):
+                    star_counts[str(star)] = int(count or 0)
+            for star, count in star_counts.items():
+                samples.append(metric("assistant_rh_feedback_stars_total", self.env_label, count, window=window, stars=star))
+            if avg_row and avg_row[0] is not None:
+                samples.append(metric("assistant_rh_feedback_stars_avg", self.env_label, float(avg_row[0]), window=window))
+
+            eval_join_where = f"{run_where}"
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT COUNT(DISTINCT f."turn_id")
+                    FROM {self.schema_sql}."chat_runs" r
+                    INNER JOIN {self.schema_sql}."chat_feedbacks" f ON f."turn_id" = r."turn_id"
+                    {eval_join_where}
+                    """
+                )
+                evaluated_row = cur.fetchone()
+            evaluated = int((evaluated_row[0] if evaluated_row else 0) or 0)
+            ratio = (evaluated / total_questions) if total_questions > 0 else 0.0
+            samples.append(metric("assistant_rh_feedback_evaluation_rate_ratio", self.env_label, ratio, window=window))
+
+            for col, polarity, allowed in (
+                ("reasons_positive", "positive", _ALLOWED_POSITIVE_REASONS),
+                ("reasons_negative", "negative", _ALLOWED_NEGATIVE_REASONS),
+            ):
+                if col not in fb_cols:
+                    continue
+                reason_filter = f'NULLIF(TRIM(f."{col}"), \'\') IS NOT NULL'
+                r_where = f"{fb_where} AND {reason_filter}" if fb_where else f"WHERE {reason_filter}"
+                with conn.cursor() as cur:
+                    cur.execute(
+                        f"""
+                        SELECT f."{col}", COUNT(*)
+                        FROM {self.schema_sql}."chat_feedbacks" f
+                        {r_where}
+                        GROUP BY 1
+                        """
+                    )
+                    raw_reasons = cur.fetchall()
+                reason_counts: dict[str, int] = {}
+                for raw_text, count in raw_reasons:
+                    for part in str(raw_text or "").split(";"):
+                        if not part.strip():
+                            continue
+                        token = _bounded_label(part, allowed)
+                        reason_counts[token] = reason_counts.get(token, 0) + int(count or 0)
+                for reason, count in reason_counts.items():
+                    samples.append(
+                        metric(
+                            "assistant_rh_feedback_reasons_total",
+                            self.env_label,
+                            count,
+                            window=window,
+                            polarity=polarity,
+                            reason=reason,
+                        )
+                    )
+
+            if "error_category" in fb_cols:
+                cat_filter = 'NULLIF(TRIM(f."error_category"), \'\') IS NOT NULL'
+                c_where = f"{fb_where} AND {cat_filter}" if fb_where else f"WHERE {cat_filter}"
+                with conn.cursor() as cur:
+                    cur.execute(
+                        f"""
+                        SELECT f."error_category", COUNT(*)
+                        FROM {self.schema_sql}."chat_feedbacks" f
+                        {c_where}
+                        GROUP BY 1
+                        """
+                    )
+                    cat_rows = cur.fetchall()
+                cat_counts: dict[str, int] = {}
+                for raw_cat, count in cat_rows:
+                    category = _bounded_label(raw_cat, _ALLOWED_ERROR_CATEGORIES)
+                    cat_counts[category] = cat_counts.get(category, 0) + int(count or 0)
+                for category, count in cat_counts.items():
+                    samples.append(
+                        metric(
+                            "assistant_rh_feedback_error_categories_total",
+                            self.env_label,
+                            count,
+                            window=window,
+                            category=category,
+                        )
+                    )
+
         return samples
 
     def _freshness_metrics(
@@ -849,16 +1112,14 @@ def main() -> int:
         return 0
 
     state = MetricsState(collector.env_label)
-    poll_once(collector, state, dsn)
     stop_event = threading.Event()
+    server = ThreadingHTTPServer((host, port), make_handler(state))
     poll_thread = threading.Thread(
         target=poll_forever,
         args=(collector, state, dsn, max(15, poll_interval_seconds), stop_event),
         daemon=True,
     )
     poll_thread.start()
-
-    server = ThreadingHTTPServer((host, port), make_handler(state))
     logger.info("Serving RAG health metrics on http://%s:%s/metrics", host, port)
     try:
         server.serve_forever()

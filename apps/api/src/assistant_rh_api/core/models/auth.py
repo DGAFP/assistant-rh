@@ -51,3 +51,4 @@ class Delegation:
     audit_session_hash: str = field(default="", repr=False)
     # Signed `jti`; each one authenticates a single request.
     token_id: str = ""
+    scopes: tuple[str, ...] = ()

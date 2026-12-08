@@ -5,4 +5,5 @@ supabase/migrations/20260908094542_api_runtime_repositories.sql
 supabase/migrations/20260908180029_api_public_auth.sql
 supabase/migrations/20261007120000_api_individual_identity.sql
 supabase/migrations/20261007130000_api_runtime_roles.sql
+supabase/migrations/20261203120000_reporting_settings.sql
 apps/api/tests/fixtures/local_auth.sql

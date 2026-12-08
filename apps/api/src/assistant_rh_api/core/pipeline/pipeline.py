@@ -20,6 +20,14 @@ from assistant_rh_api.core.pipeline.steps.context_selector import ContextSelecto
 from assistant_rh_api.core.pipeline.steps.generator import Generator
 from assistant_rh_api.core.pipeline.steps.query_processor import QueryProcessor
 from assistant_rh_api.core.pipeline.steps.retrieval import RetrievalResult, Retriever
+from assistant_rh_api.core.pipeline.trace_export import (
+    aggregation_export,
+    context_export,
+    generation_export,
+    query_export,
+    retrieval_export,
+    selection_export,
+)
 from assistant_rh_api.core.pipeline.trace_projection import (
     aggregation_trace,
     context_trace,
@@ -57,6 +65,7 @@ class Pipeline:
             lambda: self._query.process(request.question, history, ministry, today=context.today),
             project=query_trace,
             measure=query_metrics,
+            export=lambda result: query_export(result, question=request.question),
         )
         query = processing.result
         if not query.should_proceed:
@@ -116,7 +125,13 @@ class Pipeline:
             # Generator.stream() raises before exhausting; this guards a port that ends silently.
             raise InferenceFailure((), partial=bool(context.partial_answer))
 
-        generated = await context.stage("generator", generate, project=generation_trace, measure=generation_metrics)
+        generated = await context.stage(
+            "generator",
+            generate,
+            project=generation_trace,
+            measure=generation_metrics,
+            export=lambda result: generation_export(result, items=built.items),
+        )
         outcome = generated.diagnostics.outcome
         if outcome is not None and outcome.usage is not None:
             return PipelineResult(answer=generated.answer, items=built.items, usage=outcome.usage)
@@ -130,6 +145,7 @@ class Pipeline:
             lambda: self._retrieve(query, ministry, context, search_mode=search_mode, top_k=top_k),
             project=retrieval_trace,
             measure=retrieval_metrics,
+            export=lambda result: retrieval_export(result, query=query, search_mode=search_mode.value, top_k=top_k),
             attempt=attempt,
         )
         aggregated = await context.stage(
@@ -137,6 +153,7 @@ class Pipeline:
             lambda: self._aggregator.aggregate_with_diagnostics(retrieved.chunks, query=query, ministry=ministry),
             project=aggregation_trace,
             measure=aggregation_metrics,
+            export=aggregation_export,
             attempt=attempt,
         )
         selected = await context.stage(
@@ -144,6 +161,7 @@ class Pipeline:
             lambda: self._selector.select(query, aggregated.sections, ministry, today=context.today),
             project=selection_trace,
             measure=selection_metrics,
+            export=lambda result: selection_export(result, candidates=aggregated.sections),
             attempt=attempt,
         )
         if selected.all_rejected and not selected.sections:
@@ -153,6 +171,7 @@ class Pipeline:
             lambda: self._builder.build(selected.sections, ministry=ministry),
             project=context_trace,
             measure=context_metrics,
+            export=context_export,
             attempt=attempt,
         )
         return built, selected.all_rejected

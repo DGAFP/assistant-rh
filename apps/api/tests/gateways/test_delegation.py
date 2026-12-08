@@ -26,6 +26,15 @@ def test_empty_grant_is_a_valid_delegation_without_corpus():
     signer = Signer()
     delegation = signer.verifier().verify(signer.sign(signer.claims(models=[], audit_session=...)), NOW)
     assert delegation.allowed_ministries == () and delegation.ministry is None and delegation.audit_session_hash == ""
+    assert delegation.scopes == ()
+
+
+def test_reporting_admin_scope_is_accepted_and_unknown_scopes_fail_closed():
+    signer = Signer()
+    delegation = signer.verifier().verify(signer.sign(signer.claims(models=[], audit_session=..., scopes=["reporting_admin"])), NOW)
+    assert delegation is not None and delegation.scopes == ("reporting_admin",)
+    assert signer.verifier().verify(signer.sign(signer.claims(models=[], audit_session=..., scopes=["superuser"])), NOW) is None
+    assert signer.verifier().verify(signer.sign(signer.claims(models=[], audit_session=..., scopes="reporting_admin")), NOW) is None
 
 
 def test_audience_may_be_a_list_and_nbf_tolerates_small_signer_clock_advance():

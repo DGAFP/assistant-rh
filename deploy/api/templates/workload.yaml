@@ -38,6 +38,11 @@ spec:
             - {name: API_PRESERVE_LEGIFRANCE_SECTION, value: {{ .Values.preserveLegifranceSection | default false | quote }}}
             - {name: PGSSLMODE, value: verify-ca}
             - {name: PGSSLROOTCERT, value: /etc/scaleway-ca/postgres.pem}
+            {{- if .Values.tracing.enabled }}
+            - {name: RAG_TRACING_ENABLED, value: "true"}
+            - {name: OTEL_SERVICE_NAME, value: {{ required "tracing.serviceName requis" .Values.tracing.serviceName | quote }}}
+            - {name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, value: {{ required "tracing.endpoint requis" .Values.tracing.endpoint | quote }}}
+            {{- end }}
           envFrom:
             - secretRef: {name: {{ .Values.runtimeSecret }}}
           volumeMounts:

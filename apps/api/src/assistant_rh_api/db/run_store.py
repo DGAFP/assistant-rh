@@ -119,6 +119,8 @@ class ChatRunStore(ChatRunStorePort):
                 "api_record": as_jsonb(run),
                 **legacy_summary(run),
             }
+            if row.get("dist_after_rerank") is not None:
+                row["dist_after_rerank"] = as_jsonb(row["dist_after_rerank"])
             if run.author_user_id is not None:
                 row["author_user_id"] = run.author_user_id
             await connection.execute(

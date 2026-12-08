@@ -12,8 +12,10 @@ from assistant_rh_rag_pipeline.feedback_grist import (
     FeedbackGristConfig,
     FeedbackGristError,
     build_feedback_records,
+    build_question_records,
     feedback_columns,
     feedback_source_environment,
+    question_columns,
 )
 
 
@@ -63,12 +65,27 @@ class GristServer:
     """
 
     def __init__(self):
-        self.columns = None
-        self.rows = {}
+        self.tables = {}
+        self.rows_by_table = {}
         self.calls = []
         self.fail_after = None
         self.fail_before = None
         self.put_count = 0
+
+    @property
+    def columns(self):
+        return self.tables.get("Feedbacks")
+
+    @columns.setter
+    def columns(self, value):
+        if value is None:
+            self.tables.pop("Feedbacks", None)
+        else:
+            self.tables["Feedbacks"] = value
+
+    @property
+    def rows(self):
+        return self.rows_by_table.setdefault("Feedbacks", {})
 
     def request(self, method, url, **kwargs):
         self.calls.append((method, url, deepcopy(kwargs)))
@@ -76,21 +93,29 @@ class GristServer:
             self.fail_before = None
             return Response(status=403)
         if method == "GET" and url.endswith("/tables"):
-            return Response({"tables": [] if self.columns is None else [{"id": "Feedbacks"}]})
+            return Response({"tables": [{"id": table_id} for table_id in self.tables]})
         if method == "POST":
-            assert self.columns is None, "Retry must discover the already-created table"
-            self.columns = kwargs["json"]["tables"][0]["columns"]
+            table = kwargs["json"]["tables"][0]
+            table_id = table["id"]
+            assert table_id not in self.tables, "Retry must discover the already-created table"
+            self.tables[table_id] = table["columns"]
         elif method == "GET" and url.endswith("/columns"):
-            return Response({"columns": self.columns})
+            table_id = url.rsplit("/tables/", 1)[1].split("/", 1)[0]
+            return Response({"columns": self.tables[table_id]})
         elif method == "PUT":
             self.put_count += 1
+            table_id = url.rsplit("/tables/", 1)[1].split("/", 1)[0]
+            table_rows = self.rows_by_table.setdefault(table_id, {})
+            id_key = "turn_id" if table_id == "Questions" else "feedback_id"
+            defaults = {column: False for column in HUMAN_COLUMNS} if table_id == "Feedbacks" else {}
             assert kwargs["params"] == {"noparse": "true"}
             for record in kwargs["json"]["records"]:
-                assert not set(HUMAN_COLUMNS).intersection(record["fields"])
-                key = (record["require"]["environment"], record["require"]["feedback_id"])
-                if key not in self.rows:
-                    self.rows[key] = {column: False for column in HUMAN_COLUMNS}
-                self.rows[key].update(record["fields"])
+                if table_id == "Feedbacks":
+                    assert not set(HUMAN_COLUMNS).intersection(record["fields"])
+                key = (record["require"]["environment"], record["require"][id_key])
+                if key not in table_rows:
+                    table_rows[key] = dict(defaults)
+                table_rows[key].update(record["fields"])
             if self.fail_after == self.put_count:
                 self.fail_after = None
                 raise requests.Timeout("sensitive payload must never appear")
@@ -280,3 +305,71 @@ def test_source_environment_uses_database_environment_over_local_app(monkeypatch
     monkeypatch.delenv("APP_ENV")
     with pytest.raises(FeedbackGristError, match="APP_SCALEWAY_ENV"):
         feedback_source_environment()
+
+
+def test_questions_mapping_and_sync_include_runs_without_feedback(monkeypatch):
+    server = GristServer()
+    monkeypatch.setattr(requests, "request", server.request)
+    config = FeedbackGristConfig("https://grist.example.test", "doc-id", "Feedbacks", "secret-key", questions_table_id="Questions")
+    client = FeedbackGristClient(config)
+    questions = pd.DataFrame(
+        [
+            {
+                "turn_id": "t-no-fb",
+                "ts": pd.Timestamp("2026-12-01T10:00:00Z"),
+                "session_id": "conv-1",
+                "turn_index": 0,
+                "user_group": "@conversations",
+                "selected_ministry": "matte",
+                "question": "Question sans feedback",
+                "answer": "Réponse",
+                "theme": "conges",
+                "rag_version": "v3",
+                "chunk_selection_mode": "llm_selector",
+                "dist_after_rerank": {"MATTE": 2},
+                "total_time_ms": 1200,
+                "feedback_id": pd.NA,
+                "feedback_ts": pd.NaT,
+                "feedback_stars": float("nan"),
+                "feedback_helpful": pd.NA,
+            },
+            {
+                "turn_id": "t-with-fb",
+                "ts": pd.Timestamp("2026-12-01T11:00:00Z"),
+                "session_id": "conv-2",
+                "turn_index": 1,
+                "user_group": "@conversations",
+                "selected_ministry": "masa",
+                "question": "Question avec feedback",
+                "answer": "Réponse 2",
+                "theme": "formation",
+                "rag_version": "v3",
+                "chunk_selection_mode": "score_top_k",
+                "dist_after_rerank": {"MASA": 1},
+                "total_time_ms": 950,
+                "feedback_id": 77,
+                "feedback_ts": pd.Timestamp("2026-12-01T11:05:00Z"),
+                "feedback_stars": 4,
+                "feedback_helpful": True,
+                "feedback_reasons_positive": "Clair",
+                "feedback_comment": "Parfait",
+            },
+        ]
+    )
+    records = build_question_records(questions, "production")
+    assert len(records) == 2
+    assert records[0]["require"] == {"environment": "production", "turn_id": "t-no-fb"}
+    assert records[0]["fields"]["feedback_id"] == ""
+    assert records[0]["fields"]["feedback_stars"] is None
+    assert records[0]["fields"]["ministry"] == "MATTE"
+    assert records[1]["fields"]["feedback_id"] == "77"
+    assert records[1]["fields"]["feedback_stars"] == 5
+    assert records[1]["fields"]["feedback_helpful"] == "Y"
+
+    result = client.sync_questions(questions, "production")
+    assert result.synced == 2 and result.error is None
+    assert len(server.tables["Questions"]) == len(question_columns())
+    assert set(server.rows_by_table["Questions"]) == {("production", "t-no-fb"), ("production", "t-with-fb")}
+
+    with pytest.raises(FeedbackGristError, match="distinct"):
+        FeedbackGristConfig("https://grist.example.test", "doc-id", "Feedbacks", "secret-key", questions_table_id="Feedbacks")

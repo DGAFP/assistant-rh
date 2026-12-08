@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 1320 500" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="pipeline-rag-v3-title pipeline-rag-v3-desc" id="d-02-pipeline-rag-v3-root">
+        <title id="pipeline-rag-v3-title">Pipeline RAG V3 — étapes, garde-fous et traçabilité OTLP</title>
+        <desc id="pipeline-rag-v3-desc">Exécution isolée par RunContext en six étapes (QueryProcessor, Retriever parallèle, SectionAggregator, ContextSelector, ContextBuilder, Generator SSE) avec court-circuit, persistance atomique PostgreSQL et export OTLP.</desc>
+        <defs>
+      <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
+      #d-02-pipeline-rag-v3-root { --color-paper:  #ffffff;
+      --color-ink:    #161616;
+      --color-muted:  #3a3a3a;
+      --color-accent: #000091;
+      --font-sans:    'Geist', system-ui, sans-serif;
+      --font-serif:   'Instrument Serif', 'Noto Serif', serif;
+      --font-mono:    'Geist Mono', ui-monospace, monospace; }
+      #d-02-pipeline-rag-v3-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-02-pipeline-rag-v3-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#d-02-pipeline-rag-v3-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="d-02-pipeline-rag-v3-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#3a3a3a"/></marker>
+          <marker id="d-02-pipeline-rag-v3-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#000091"/></marker>
+          <marker id="d-02-pipeline-rag-v3-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#0063cb"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#ffffff"/>
+        <rect x="24" y="36" width="1272" height="168" rx="8" fill="#161616" stroke="#161616" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.12"/>
+        <rect x="36" y="40" width="380" height="12" rx="2" fill="#ffffff"/>
+        <text x="226" y="49" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">1. EXÉCUTION SYNCHRONE &amp; STREAMING · RUNCONTEXT ISOLÉ PAR REQUÊTE</text>
+        <rect x="24" y="240" width="1272" height="180" rx="8" fill="#161616" stroke="#161616" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.12"/>
+        <rect x="36" y="244" width="336" height="12" rx="2" fill="#ffffff"/>
+        <text x="204" y="253" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">2. GARDE-FOUS, PERSISTANCE TRANSACTIONNELLE &amp; EXPORT OTLP</text>
+        <line x1="224" y1="128" x2="248" y2="128" stroke="#3a3a3a" stroke-width="1.2" marker-end="url(#d-02-pipeline-rag-v3-arrow)"/>
+        <line x1="432" y1="128" x2="456" y2="128" stroke="#3a3a3a" stroke-width="1.2" marker-end="url(#d-02-pipeline-rag-v3-arrow)"/>
+        <line x1="640" y1="128" x2="664" y2="128" stroke="#3a3a3a" stroke-width="1.2" marker-end="url(#d-02-pipeline-rag-v3-arrow)"/>
+        <line x1="848" y1="128" x2="872" y2="128" stroke="#000091" stroke-width="1.4" marker-end="url(#d-02-pipeline-rag-v3-arrow-accent)"/>
+        <line x1="1056" y1="128" x2="1080" y2="128" stroke="#000091" stroke-width="1.4" marker-end="url(#d-02-pipeline-rag-v3-arrow-accent)"/>
+        <line x1="132" y1="180" x2="132" y2="288" stroke="#3a3a3a" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#d-02-pipeline-rag-v3-arrow)"/>
+        <path d="M 756,180 V 212 Q 756,220 748,220 H 244 Q 236,220 236,228 V 288" fill="none" stroke="#3a3a3a" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#d-02-pipeline-rag-v3-arrow)"/>
+        <line x1="372" y1="340" x2="444" y2="340" stroke="#3a3a3a" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#d-02-pipeline-rag-v3-arrow)"/>
+        <path d="M 1172,180 V 224 Q 1172,232 1164,232 H 764 Q 756,232 756,240 V 288" fill="none" stroke="#000091" stroke-width="1.4" marker-end="url(#d-02-pipeline-rag-v3-arrow-accent)"/>
+        <line x1="820" y1="340" x2="896" y2="340" stroke="#0063cb" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#d-02-pipeline-rag-v3-arrow-link)"/>
+        <rect x="140" y="228" width="56" height="12" rx="2" fill="#ffffff"/>
+        <text x="168" y="237" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HORS RAG</text>
+        <rect x="464" y="204" width="68" height="12" rx="2" fill="#ffffff"/>
+        <text x="498" y="213" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ABSTENTION</text>
+        <rect x="392" y="320" width="28" height="12" rx="2" fill="#ffffff"/>
+        <text x="406" y="329" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">LOG</text>
+        <rect x="924" y="216" width="76" height="12" rx="2" fill="#ffffff"/>
+        <text x="962" y="225" fill="#000091" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TRANSACTION</text>
+        <rect x="840" y="320" width="36" height="12" rx="2" fill="#ffffff"/>
+        <text x="858" y="329" fill="#0063cb" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">OTLP</text>
+        <rect x="40" y="76" width="184" height="104" rx="6" fill="#ffffff"/>
+        <rect x="40" y="76" width="184" height="104" rx="6" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <rect x="48" y="82" width="28" height="12" rx="2" fill="none" stroke="#161616" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="62" y="91" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">01</text>
+        <text x="132" y="124" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">QueryProcessor</text>
+        <text x="132" y="140" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">intent_unified · medium</text>
+        <text x="132" y="154" fill="#555555" font-size="8.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">acronymes · needs_legal</text>
+        <rect x="248" y="76" width="184" height="104" rx="6" fill="#ffffff"/>
+        <rect x="248" y="76" width="184" height="104" rx="6" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <rect x="256" y="82" width="28" height="12" rx="2" fill="none" stroke="#161616" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="270" y="91" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">02</text>
+        <text x="340" y="124" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Retriever (//)</text>
+        <text x="340" y="140" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Albert BGE-m3 · SCW fb</text>
+        <text x="340" y="154" fill="#555555" font-size="8.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">pgvector · DGAFP RRF</text>
+        <rect x="456" y="76" width="184" height="104" rx="6" fill="#ffffff"/>
+        <rect x="456" y="76" width="184" height="104" rx="6" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <rect x="464" y="82" width="28" height="12" rx="2" fill="none" stroke="#161616" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="478" y="91" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">03</text>
+        <text x="548" y="124" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">SectionAggregator</text>
+        <text x="548" y="140" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">groupement rag_sections</text>
+        <text x="548" y="154" fill="#555555" font-size="8.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">scoring · rerank BGE-m3</text>
+        <rect x="664" y="76" width="184" height="104" rx="6" fill="#ffffff"/>
+        <rect x="664" y="76" width="184" height="104" rx="6" fill="#000091" stroke="#000091" stroke-width="1" fill-opacity="0.05"/>
+        <rect x="672" y="82" width="28" height="12" rx="2" fill="none" stroke="#000091" stroke-width="0.8" stroke-opacity="0.45"/>
+        <text x="686" y="91" fill="#000091" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">04</text>
+        <text x="756" y="124" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">ContextSelector</text>
+        <text x="756" y="140" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">filtre LLM · retry</text>
+        <text x="756" y="154" fill="#555555" font-size="8.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">pertinence ou rejet</text>
+        <rect x="872" y="76" width="184" height="104" rx="6" fill="#ffffff"/>
+        <rect x="872" y="76" width="184" height="104" rx="6" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <rect x="880" y="82" width="28" height="12" rx="2" fill="none" stroke="#161616" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="894" y="91" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">05</text>
+        <text x="964" y="124" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">ContextBuilder</text>
+        <text x="964" y="140" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">budget tokens · doc</text>
+        <text x="964" y="154" fill="#555555" font-size="8.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">triangulation · réfs</text>
+        <rect x="1080" y="76" width="184" height="104" rx="6" fill="#ffffff"/>
+        <rect x="1080" y="76" width="184" height="104" rx="6" fill="#000091" stroke="#000091" stroke-width="1" fill-opacity="0.05"/>
+        <rect x="1088" y="82" width="28" height="12" rx="2" fill="none" stroke="#000091" stroke-width="0.8" stroke-opacity="0.45"/>
+        <text x="1102" y="91" fill="#000091" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">06</text>
+        <text x="1172" y="124" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Generator (SSE)</text>
+        <text x="1172" y="140" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Albert LLM · SCW fb</text>
+        <text x="1172" y="154" fill="#555555" font-size="8.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">citations · stream TTFT</text>
+        <rect x="40" y="288" width="332" height="104" rx="6" fill="#ffffff"/>
+        <rect x="40" y="288" width="332" height="104" rx="6" fill="#161616" stroke="#161616" stroke-width="1" stroke-dasharray="4,3" fill-opacity="0.02" stroke-opacity="0.28"/>
+        <rect x="48" y="294" width="32" height="12" rx="2" fill="none" stroke="#161616" stroke-width="0.8" stroke-opacity="0.22"/>
+        <text x="64" y="303" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SAFE</text>
+        <text x="206" y="336" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Court-circuit &amp; abstention</text>
+        <text x="206" y="352" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">chit_chat · out_of_scope · rejet</text>
+        <text x="206" y="366" fill="#555555" font-size="8.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">réponse directe sans hallucination</text>
+        <rect x="444" y="288" width="376" height="104" rx="6" fill="#ffffff"/>
+        <rect x="444" y="288" width="376" height="104" rx="6" fill="#161616" stroke="#3a3a3a" stroke-width="1" fill-opacity="0.05"/>
+        <rect x="452" y="294" width="28" height="12" rx="2" fill="none" stroke="#3a3a3a" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="466" y="303" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">DB</text>
+        <text x="632" y="336" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">PostgreSQL 17 (transaction atomique)</text>
+        <text x="632" y="352" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">chat_runs · chat_run_sources · traces</text>
+        <text x="632" y="366" fill="#555555" font-size="8.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">rôle arh_api · écrit avant fin SSE</text>
+        <rect x="896" y="288" width="368" height="104" rx="6" fill="#ffffff"/>
+        <rect x="896" y="288" width="368" height="104" rx="6" fill="#161616" stroke="#3a3a3a" stroke-width="1" fill-opacity="0.05"/>
+        <rect x="904" y="294" width="32" height="12" rx="2" fill="none" stroke="#3a3a3a" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="920" y="303" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">OTLP</text>
+        <text x="1080" y="336" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Grafana Alloy → Cockpit Tempo</text>
+        <text x="1080" y="352" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">OTLP HTTP :4318 · best-effort async</text>
+        <text x="1080" y="366" fill="#555555" font-size="8.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">spans par étape · rag.evidence &lt;= 16 Ko</text>
+        <line x1="32" y1="456" x2="1288" y2="456" stroke="#161616" stroke-width="0.8" stroke-opacity="0.12"/>
+        <text x="32" y="474" fill="#555555" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LÉGENDE</text>
+        <rect x="120" y="464" width="16" height="12" rx="3" fill="#000091" stroke="#000091" stroke-width="1" fill-opacity="0.05"/>
+        <text x="144" y="474" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Étape clé (filtre / SSE)</text>
+        <rect x="306" y="464" width="16" height="12" rx="3" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <text x="330" y="474" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Étape pipeline</text>
+        <rect x="442" y="464" width="16" height="12" rx="3" fill="#161616" stroke="#3a3a3a" stroke-width="1" fill-opacity="0.05"/>
+        <text x="466" y="474" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Persistance / Traces</text>
+        <rect x="606" y="464" width="16" height="12" rx="3" fill="#161616" stroke="#161616" stroke-width="1" stroke-dasharray="3,2" fill-opacity="0.02" stroke-opacity="0.28"/>
+        <text x="630" y="474" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Garde-fou / Court-circuit</text>
+        <line x1="798" y1="471" x2="818" y2="471" stroke="#000091" stroke-width="1.4"/>
+        <text x="822" y="474" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Flux nominal</text>
+        <line x1="934" y1="471" x2="954" y2="471" stroke="#3a3a3a" stroke-width="1.4" stroke-dasharray="4,3"/>
+        <text x="958" y="474" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Asynchrone / Rejet</text>
+      </svg>

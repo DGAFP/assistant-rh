@@ -8,6 +8,10 @@ sqlSearchAdmissionTimeoutSeconds: 30
 preserveLegifranceSection: true
 # Port interne distinct du trafic utilisateur ; une seule instance Uvicorn par pod.
 metricsPort: 9109
+tracing:
+  enabled: false
+  serviceName: assistant-rh
+  endpoint: http://assistant-rh-collector.monitoring.svc.cluster.local:4318/v1/traces
 image:
   repository: rg.fr-par.scw.cloud/assistant-rh-staging/assistant-rh-api
   digest: ""

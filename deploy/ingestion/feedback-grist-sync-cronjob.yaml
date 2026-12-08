@@ -1,0 +1,90 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: feedback-grist-sync
+  namespace: assistant-rh-ingestion
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: feedback-grist-sync
+  namespace: assistant-rh-ingestion
+  labels:
+    app: feedback-grist-sync
+    app.kubernetes.io/part-of: assistant-rh
+spec:
+  schedule: "*/15 * * * *"
+  timeZone: Europe/Paris
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app: feedback-grist-sync
+            app.kubernetes.io/part-of: assistant-rh
+        spec:
+          serviceAccountName: feedback-grist-sync
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: scw-registry
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: sync
+              image: rg.fr-par.scw.cloud/assistant-rh-production/feedback-grist-sync@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              env:
+                - name: APP_SCALEWAY_ENV
+                  value: production
+                - name: APP_DB_TARGET
+                  value: scaleway
+                - name: PGSSLMODE
+                  value: verify-ca
+                - name: PGSSLROOTCERT
+                  value: /etc/scaleway-ca/postgres.pem
+                - name: GRIST_API_BASE_URL
+                  value: https://grist.numerique.gouv.fr
+                - name: GRIST_FEEDBACK_DOC_ID
+                  value: REPLACE_WITH_GRIST_DOC_ID
+                - name: GRIST_FEEDBACK_TABLE_ID
+                  value: Feedbacks
+                - name: GRIST_QUESTIONS_TABLE_ID
+                  value: Questions
+                - name: GRIST_QUESTIONS_WINDOW_HOURS
+                  value: "48"
+                - name: GRIST_FEEDBACK_SINCE
+                  value: "2026-12-01"
+              envFrom:
+                - secretRef:
+                    name: feedback-grist-runtime
+              volumeMounts:
+                - name: database-ca
+                  mountPath: /etc/scaleway-ca
+                  readOnly: true
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 192Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+          volumes:
+            - name: database-ca
+              secret:
+                secretName: scaleway-database-ca

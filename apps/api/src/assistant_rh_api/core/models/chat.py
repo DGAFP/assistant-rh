@@ -1,8 +1,9 @@
 """Request-owned execution state and values shared by non-stream and streaming execution."""
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Literal, Protocol
 
@@ -11,9 +12,12 @@ from assistant_rh_api.core.models.configuration import JsonValue
 from assistant_rh_api.core.models.context import ContextItem
 from assistant_rh_api.core.models.conversations import RunMetrics, TraceEvent
 from assistant_rh_api.core.models.inference import Message, TokenUsage
+from assistant_rh_api.core.models.tracing import StageTraceExport
 from assistant_rh_api.core.observability import Observation, observe
 from assistant_rh_api.core.ports.system import ClockPort
 from assistant_rh_api.core.trace_values import attempt_trace, trace_payload
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,7 +70,9 @@ class RunContext:
     clock: ClockPort
     cancellation: CancellationPort = field(default_factory=Cancellation)
     sink: EventSinkPort | None = None
+    trace_export_enabled: bool = False
     events: list[TraceEvent] = field(default_factory=list)
+    export_stages: list[StageTraceExport] = field(default_factory=list)
     diagnostics: dict[str, JsonValue] = field(default_factory=dict)
     partial_answer: str = ""
     started_at: float = field(init=False)
@@ -112,6 +118,7 @@ class RunContext:
         *,
         project: Callable[[T], JsonValue],
         measure: Callable[[T], JsonValue] | None = None,
+        export: Callable[[T], StageTraceExport] | None = None,
         attempt: str = "",
     ) -> T:
         self.cancellation.checkpoint()
@@ -122,17 +129,28 @@ class RunContext:
             self.cancellation.checkpoint()
             output = trace_payload(project(result))
         except (Exception, asyncio.CancelledError) as exc:
+            elapsed_ms = max(0, int((self.clock.monotonic() - start) * 1000))
             status = "cancelled" if isinstance(exc, asyncio.CancelledError) else "failed"
             self.events.append(
                 TraceEvent(
                     stage=name,
-                    duration_ms=max(0, int((self.clock.monotonic() - start) * 1000)),
+                    duration_ms=elapsed_ms,
                     status=status,
                     attempt_name=attempt,
                     metrics=trace_payload({"inference_attempts": attempt_trace(exc.attempts)}) if isinstance(exc, InferenceFailure) else None,
                     error_type="cancelled" if status == "cancelled" else "stage_failed",
                 )
             )
+            if export is not None and self.trace_export_enabled:
+                self.export_stages.append(
+                    StageTraceExport(
+                        stage=name,
+                        attempt_name=attempt,
+                        duration_ms=elapsed_ms,
+                        status=status,
+                        error_type="cancelled" if status == "cancelled" else "stage_failed",
+                    )
+                )
             observe(Observation("stage", name, status, max(0, self.clock.monotonic() - start)))
             try:
                 await self.publish(name, "cancelled" if status == "cancelled" else "failed", attempt)
@@ -140,16 +158,22 @@ class RunContext:
                 # A disconnected observer must not replace the stage's failure.
                 pass
             raise
+        elapsed_ms = max(0, int((self.clock.monotonic() - start) * 1000))
         self.events.append(
             TraceEvent(
                 stage=name,
-                duration_ms=max(0, int((self.clock.monotonic() - start) * 1000)),
+                duration_ms=elapsed_ms,
                 status="ok",
                 attempt_name=attempt,
                 output_ref=output,
                 metrics=trace_payload(measure(result)) if measure is not None else None,
             )
         )
+        if export is not None and self.trace_export_enabled:
+            try:
+                self.export_stages.append(replace(export(result), duration_ms=elapsed_ms, attempt_name=attempt))
+            except Exception as exc:
+                logger.warning("RAG stage trace export skipped (stage=%s, error=%s)", name, type(exc).__name__)
         observe(Observation("stage", name, "ok", max(0, self.clock.monotonic() - start)))
         await self.publish(name, "completed", attempt)
         return result

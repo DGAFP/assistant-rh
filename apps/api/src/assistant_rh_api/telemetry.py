@@ -33,7 +33,7 @@ ROUTES = frozenset(("/healthz", "/v1/models", "/v1/chat/completions", "/v1/auth/
 def route_name(path: str) -> str:
     if path in ROUTES:
         return path
-    for prefix in ("/v1/documents/", "/v1/feedback"):
+    for prefix in ("/v1/documents/", "/v1/feedback", "/v1/admin/reporting"):
         if path.startswith(prefix):
             return prefix.rstrip("/")
     return "other"

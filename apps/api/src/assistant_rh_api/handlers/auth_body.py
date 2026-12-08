@@ -12,11 +12,19 @@ class AuthBodyLimit:
         self.feedback_maximum = 64 * 1024 if maximum is None else maximum
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"].rstrip("/") not in ("/v1/auth/session", "/v1/feedback"):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        method_path = (scope["method"], scope["path"].rstrip("/"))
+        if method_path not in {
+            ("POST", "/v1/auth/session"),
+            ("POST", "/v1/feedback"),
+            ("PATCH", "/v1/admin/reporting/settings"),
+        }:
             await self.app(scope, receive, send)
             return
         # 4,000 escaped supplementary Unicode characters occupy 48 KB alone.
-        maximum = self.feedback_maximum if scope["path"].rstrip("/") == "/v1/feedback" else self.maximum
+        maximum = self.feedback_maximum if method_path == ("POST", "/v1/feedback") else self.maximum
         headers = dict(scope["headers"])
         try:
             length = int(headers.get(b"content-length", b"0"))

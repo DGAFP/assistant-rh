@@ -14,14 +14,43 @@ STAGE_TIMINGS = {
 }
 
 
+def _source_distribution(run: ChatRun, outputs: Mapping[str, Mapping]) -> dict[str, int] | None:
+    agg_out = outputs.get("section-aggregator", {})
+    sections = agg_out.get("sections") if isinstance(agg_out, Mapping) else None
+    dist: dict[str, int] = {}
+    if isinstance(sections, (list, tuple)) and sections:
+        for section in sections:
+            publisher = section.get("publisher") if isinstance(section, Mapping) else None
+            key = str(publisher).strip() if publisher else "unknown"
+            dist[key] = dist.get(key, 0) + 1
+        return dist
+    if run.sources:
+        for source in run.sources:
+            key = source.publisher.strip() if source.publisher else "unknown"
+            dist[key] = dist.get(key, 0) + 1
+        return dist
+    return None
+
+
 def legacy_summary(run: ChatRun) -> dict:
     stages = {event.stage: event.metrics for event in run.events if isinstance(event.metrics, Mapping)}
+    outputs = {event.stage: event.output_ref for event in run.events if isinstance(event.output_ref, Mapping)}
     query = stages.get("query-processor", {})
+    query_out = outputs.get("query-processor", {})
+    query_result = query_out.get("result") if isinstance(query_out.get("result"), Mapping) else {}
+    raw_theme = query.get("theme") or query_result.get("theme")
+    detected_theme = raw_theme.strip() if isinstance(raw_theme, str) and raw_theme.strip() else None
     retrieval = stages.get("retriever", {})
     aggregation = stages.get("section-aggregator", {})
     selection = stages.get("context-selector", {})
     context = stages.get("context-builder", {})
     generation = stages.get("generator", {})
+    if selection.get("model") and selection.get("selection_status") != "disabled":
+        chunk_selection_mode = "llm_selector"
+    elif "context-selector" in stages or "context-builder" in stages:
+        chunk_selection_mode = "score_top_k"
+    else:
+        chunk_selection_mode = None
     # Retries contribute to elapsed stage totals, rather than overwriting the first attempt.
     timing = {key: sum(event.duration_ms for event in run.events if event.stage == stage) for stage, key in STAGE_TIMINGS.items()}
     generation_ms = timing["generation_ms"]
@@ -49,12 +78,15 @@ def legacy_summary(run: ChatRun) -> dict:
         "intent_confidence": query.get("intent_confidence"),
         "v3_should_proceed": query.get("should_proceed"),
         "v3_needs_legal_final": query.get("needs_legal_search"),
+        "v3_detected_theme": detected_theme,
         "v3_chunks_retrieved_count": retrieval.get("chunks_count"),
         "v3_embedding_model": retrieval.get("embedding_model"),
         "v3_sections_count": aggregation.get("sections_count"),
         "v3_reranker_status": aggregation.get("reranker_status"),
         "v3_selector_selected_count": selection.get("selected_count"),
         "llm_selector_model": selection.get("model"),
+        "chunk_selection_mode": chunk_selection_mode,
+        "dist_after_rerank": _source_distribution(run, outputs),
         "v3_context_items_count": context.get("context_items_count"),
         "v3_context_tokens": context.get("context_tokens"),
         "v3_doc_entire_count": context.get("full_doc_count"),

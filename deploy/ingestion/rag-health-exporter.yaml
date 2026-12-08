@@ -1,0 +1,144 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rag-health-exporter
+  namespace: assistant-rh-ingestion
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rag-health-exporter
+  namespace: assistant-rh-ingestion
+  labels:
+    app: rag-health-exporter
+    app.kubernetes.io/part-of: assistant-rh
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rag-health-exporter
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: rag-health-exporter
+        app.kubernetes.io/part-of: assistant-rh
+    spec:
+      serviceAccountName: rag-health-exporter
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: scw-registry
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: exporter
+          image: rg.fr-par.scw.cloud/assistant-rh-production/rag-health-exporter@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          command:
+            - data-ingestion
+            - observability
+            - rag-health
+            - --dsn-env
+            - RAG_HEALTH_POSTGRES_DSN
+            - --env-label
+            - prod
+            - --host
+            - 0.0.0.0
+            - --port
+            - "9108"
+            - --poll-interval-seconds
+            - "300"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: metrics
+              containerPort: 9108
+          env:
+            - name: APP_ENV
+              value: production
+            - name: APP_DB_TARGET
+              value: scaleway
+            - name: PGSSLMODE
+              value: verify-ca
+            - name: PGSSLROOTCERT
+              value: /etc/scaleway-ca/postgres.pem
+          envFrom:
+            - secretRef:
+                name: rag-health-runtime
+          volumeMounts:
+            - name: database-ca
+              mountPath: /etc/scaleway-ca
+              readOnly: true
+          startupProbe:
+            tcpSocket:
+              port: metrics
+            failureThreshold: 12
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          livenessProbe:
+            tcpSocket:
+              port: metrics
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 20m
+              memory: 128Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+      volumes:
+        - name: database-ca
+          secret:
+            secretName: scaleway-database-ca
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rag-health-exporter
+  namespace: assistant-rh-ingestion
+spec:
+  type: ClusterIP
+  selector:
+    app: rag-health-exporter
+  ports:
+    - name: metrics
+      port: 9108
+      targetPort: metrics
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: monitoring-rag-health-metrics
+  namespace: assistant-rh-ingestion
+spec:
+  podSelector:
+    matchLabels:
+      app: rag-health-exporter
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              assistant-rh-telemetry: collector
+      ports:
+        - protocol: TCP
+          port: 9108
