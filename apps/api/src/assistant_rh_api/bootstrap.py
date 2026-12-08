@@ -86,7 +86,12 @@ def create_chat_service(
             retriever=Retriever(search=search, embeddings=embeddings, sources=tuple(table.source for table in catalogue)),
             aggregator=SectionAggregator(config=config.aggregation, content_store=content, reranker=reranker),
             selector=ContextSelector(
-                config=config.selector, prompts=prompts, packaged_prompts=packaged, llm=selector_llm, preserve_ministry_section=True
+                config=config.selector,
+                prompts=prompts,
+                packaged_prompts=packaged,
+                llm=selector_llm,
+                preserve_ministry_section=True,
+                preserve_legifrance_section=True,
             ),
             builder=ContextBuilder(config=config.context, content_store=content),
             generator=Generator(config=config.generation, prompts=prompts, packaged_prompts=packaged, llm=generator_llm),

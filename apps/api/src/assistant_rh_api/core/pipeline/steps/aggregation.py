@@ -8,7 +8,7 @@ from typing import Dict, List, cast
 from uuid import UUID
 
 from assistant_rh_api.core.errors import DatabaseConflict, DatabaseFailure, DatabaseUnavailable, InferenceFailure
-from assistant_rh_api.core.ministry_policy import matches_ministry
+from assistant_rh_api.core.ministry_policy import matches_legifrance, matches_ministry
 from assistant_rh_api.core.models.context import AggregatedSection, SectionAggregationDiagnostics, SectionAggregationResult
 from assistant_rh_api.core.models.inference import Reranking
 from assistant_rh_api.core.models.rag_configuration import SectionAggregationConfig
@@ -228,6 +228,21 @@ class SectionAggregator:
             )
             if ministry_candidate is not None:
                 candidates[-1] = ministry_candidate
+        if len(candidates) > 1 and not any(matches_legifrance(s.publisher, tuple(c.table_source for c in s.chunks)) for s in candidates):
+            legifrance_candidate = next(
+                (s for s in sections[input_k:] if matches_legifrance(s.publisher, tuple(c.table_source for c in s.chunks))),
+                None,
+            )
+            if legifrance_candidate is not None:
+                ministry_indices = (
+                    [i for i, s in enumerate(candidates) if matches_ministry(s.publisher, ministry, tuple(c.table_source for c in s.chunks))]
+                    if ministry
+                    else []
+                )
+                protected = set(ministry_indices) if len(ministry_indices) == 1 else set()
+                replace_idx = next((i for i in range(len(candidates) - 1, 0, -1) if i not in protected), None)
+                if replace_idx is not None:
+                    candidates[replace_idx] = legifrance_candidate
         texts = tuple(f"# {s.heading}\n\n{s.markdown[:1500]}" for s in candidates)
         try:
             outcome = await self.reranker.rerank(query, texts, top_k=self.config.section_rerank_top_k)

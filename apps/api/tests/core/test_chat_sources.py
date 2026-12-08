@@ -371,3 +371,46 @@ def test_final_sources_deduplicates_uuid_direct_item_and_avoids_short_code_false
     )
     sources = final_sources((direct_legifrance, fiche), answer="Selon L. 512\u20111 et L. 512-1 bis, l'agent a 1 mois de délai.")
     assert [s.doc_ref for s in sources] == ["00000000-0000-0000-0000-000000000042", "fiche-sp", "LEGIARTI000044421099"]
+
+
+def test_final_sources_includes_service_public_titre_only_legifrance_references():
+    fiche = item(
+        document_title="Recrutement d'un contractuel",
+        document_url="https://www.service-public.gouv.fr/particuliers/vosdroits/F14012",
+        publisher="Service-Public",
+        metadata={"doc_short_id": "F14012"},
+        references_juridiques=(
+            {
+                "url": "https://www.legifrance.gouv.fr/codes/section_lc/LEGITEXT000044416551/LEGISCTA000044421542/",
+                "type": "Texte de référence",
+                "titre": "Code général de la fonction publique : articles L311-1 à L311-3",
+                "complement": "Conditions générales d'accès",
+            },
+            {
+                "url": "https://www.legifrance.gouv.fr/loda/id/JORFTEXT000000699956/",
+                "type": "Texte de référence",
+                "titre": "Décret n° 86-83 du 17 janvier 1986 relatif aux agents contractuels de l'État",
+            },
+            {
+                "url": "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000044426799/",
+                "type": "Texte de référence",
+                "titre": "Code général de la fonction publique : article L999-9",
+            },
+            {
+                "url": "https://www.legifrance.gouv.fr/codes/section_lc/LEGITEXT000044416551/LEGISCTA000044429999/",
+                "type": "Texte de référence",
+                "titre": "Code général de la fonction publique : articles L311-1 à L312-5",
+            },
+            {
+                "url": "https://www.legifrance.gouv.fr/loda/id/JORFTEXT000099999999/",
+                "type": "Texte de référence",
+                "titre": "Décret n° 2025-01 du 2 janvier 2025",
+            },
+        ),
+    )
+    answer = "En application de l'article L.\xa0311-2 du CGFP et du décret n°86-83, applicable au 2025-01-15 (et non L311-4)."
+    sources = final_sources((fiche,), answer=answer)
+    assert [s.publisher for s in sources] == ["Service-Public", "Légifrance", "Légifrance"]
+    assert sources[1].doc_ref == "LEGISCTA000044421542"
+    assert sources[1].title == "Code général de la fonction publique : articles L311-1 à L311-3"
+    assert "86-83" in sources[2].title

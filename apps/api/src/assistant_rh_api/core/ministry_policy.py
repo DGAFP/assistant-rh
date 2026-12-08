@@ -27,6 +27,15 @@ def matches_ministry(publisher: str | None, ministry: str | None, table_sources:
     return any(alias in pub for alias in MINISTRY_PUBLISHER_ALIASES.get(key, ())[1:])
 
 
+def matches_legifrance(publisher: str | None, table_sources: tuple[str, ...] = ()) -> bool:
+    if any((src or "").strip().lower() in {"dgafp", "legifrance", "légifrance"} for src in table_sources):
+        return True
+    pub = (publisher or "").strip().lower()
+    if not pub:
+        return False
+    return "légifrance" in pub or "legifrance" in pub or pub == "dgafp" or pub.startswith(("dgafp ", "dgafp(", "dgafp-", "dgafp_"))
+
+
 def document_corpora(ministry: str) -> tuple[str, ...]:
     return (ministry, "service_public", "legifrance") if ministry in MINISTRIES else ()
 
