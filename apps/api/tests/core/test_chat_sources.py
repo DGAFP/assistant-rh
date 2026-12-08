@@ -396,9 +396,19 @@ def test_final_sources_includes_service_public_titre_only_legifrance_references(
                 "type": "Texte de référence",
                 "titre": "Code général de la fonction publique : article L999-9",
             },
+            {
+                "url": "https://www.legifrance.gouv.fr/codes/section_lc/LEGITEXT000044416551/LEGISCTA000044429999/",
+                "type": "Texte de référence",
+                "titre": "Code général de la fonction publique : articles L311-1 à L312-5",
+            },
+            {
+                "url": "https://www.legifrance.gouv.fr/loda/id/JORFTEXT000099999999/",
+                "type": "Texte de référence",
+                "titre": "Décret n° 2025-01 du 2 janvier 2025",
+            },
         ),
     )
-    answer = "En application de l'article L. 311-2 du CGFP et du décret n° 86-83, l'emploi permanent peut être pourvu."
+    answer = "En application de l'article L.\xa0311-2 du CGFP et du décret n°86-83, applicable au 2025-01-15 (et non L311-4)."
     sources = final_sources((fiche,), answer=answer)
     assert [s.publisher for s in sources] == ["Service-Public", "Légifrance", "Légifrance"]
     assert sources[1].doc_ref == "LEGISCTA000044421542"

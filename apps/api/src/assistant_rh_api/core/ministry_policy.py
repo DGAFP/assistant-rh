@@ -33,7 +33,7 @@ def matches_legifrance(publisher: str | None, table_sources: tuple[str, ...] = (
     pub = (publisher or "").strip().lower()
     if not pub:
         return False
-    return "légifrance" in pub or "legifrance" in pub or pub == "dgafp" or pub.startswith(("dgafp ", "dgafp(", "dgafp-"))
+    return "légifrance" in pub or "legifrance" in pub or pub == "dgafp" or pub.startswith(("dgafp ", "dgafp(", "dgafp-", "dgafp_"))
 
 
 def document_corpora(ministry: str) -> tuple[str, ...]:

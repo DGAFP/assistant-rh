@@ -638,3 +638,17 @@ async def test_selector_preserves_top_legifrance_section_when_enabled():
     result = await selector.select("q", candidates, "mi", today="2026-12-08")
     assert [s.section_id for s in result.sections] == ["s0", "s1", "s2"]
     assert result.diagnostics.decisions["preserved_legifrance_section"]["section_id"] == "s2"
+
+    low_score = (
+        AggregatedSection("s0", "Service Public", "Texte SP", (), 0.9, publisher="Service-Public"),
+        AggregatedSection("s2", "Article L332-4", "Texte CGFP", (), 0.1, publisher="Légifrance"),
+    )
+    low_selector = ContextSelector(
+        SelectorConfig(enabled=True),
+        Prompts(),
+        PackagedPromptStore(),
+        LLM('{"selected_ids": [0], "reason": "pertinent"}'),
+        preserve_legifrance_section=True,
+    )
+    low_result = await low_selector.select("q", low_score, "mi", today="2026-12-08")
+    assert [s.section_id for s in low_result.sections] == ["s0"]

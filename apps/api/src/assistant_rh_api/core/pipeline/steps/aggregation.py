@@ -217,7 +217,6 @@ class SectionAggregator:
     ) -> tuple[List[AggregatedSection], str, str, Reranking]:
         input_k = max(self.config.rerank_input_k, self.config.section_rerank_top_k)
         candidates = list(sections[:input_k])
-        reserved_from_tail = 0
         if (
             ministry
             and len(candidates) > 1
@@ -229,17 +228,21 @@ class SectionAggregator:
             )
             if ministry_candidate is not None:
                 candidates[-1] = ministry_candidate
-                reserved_from_tail += 1
-        if (
-            len(candidates) > 1 + reserved_from_tail
-            and not any(matches_legifrance(s.publisher, tuple(c.table_source for c in s.chunks)) for s in candidates)
-        ):
+        if len(candidates) > 1 and not any(matches_legifrance(s.publisher, tuple(c.table_source for c in s.chunks)) for s in candidates):
             legifrance_candidate = next(
                 (s for s in sections[input_k:] if matches_legifrance(s.publisher, tuple(c.table_source for c in s.chunks))),
                 None,
             )
             if legifrance_candidate is not None:
-                candidates[-1 - reserved_from_tail] = legifrance_candidate
+                ministry_indices = (
+                    [i for i, s in enumerate(candidates) if matches_ministry(s.publisher, ministry, tuple(c.table_source for c in s.chunks))]
+                    if ministry
+                    else []
+                )
+                protected = set(ministry_indices) if len(ministry_indices) == 1 else set()
+                replace_idx = next((i for i in range(len(candidates) - 1, 0, -1) if i not in protected), None)
+                if replace_idx is not None:
+                    candidates[replace_idx] = legifrance_candidate
         texts = tuple(f"# {s.heading}\n\n{s.markdown[:1500]}" for s in candidates)
         try:
             outcome = await self.reranker.rerank(query, texts, top_k=self.config.section_rerank_top_k)

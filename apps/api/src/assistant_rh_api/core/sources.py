@@ -147,14 +147,13 @@ def _answer_cites_article(answer: str, raw_number: str) -> bool:
 
 
 _TITLE_CODIFIED_ARTICLE = re.compile(
-    r"(?<![A-Za-z0-9])((?:LO|L|R|D|A)[.\s-]*[0-9]+-[0-9A-Za-z-]+(?:\s+(?:bis|ter|quater|quinquies))?)(?![A-Za-z0-9-])",
-    re.IGNORECASE,
+    r"(?<![A-Za-z0-9])((?:LO|L|R|D|A)[.\s-]*[0-9]+-[0-9A-Za-z-]+(?:\s+(?i:bis|ter|quater|quinquies))?)(?![A-Za-z0-9-])"
 )
 _TITLE_ARTICLE_RANGE = re.compile(
-    r"(?<![A-Za-z0-9])((?:LO|L|R|D|A)[.\s-]*[0-9]+-)([0-9]+)\s+[àa]\s+(?:(?:LO|L|R|D|A)[.\s-]*[0-9]+-)?([0-9]+)(?![A-Za-z0-9-])",
-    re.IGNORECASE,
+    r"(?<![A-Za-z0-9])((?:LO|L|R|D|A)[.\s-]*[0-9]+-)([0-9]+)\s+[àa]\s+((?:LO|L|R|D|A)[.\s-]*[0-9]+-)?([0-9]+)(?![A-Za-z0-9-])"
 )
-_TITLE_TEXT_NUMBER = re.compile(r"\b(?:d[ée]cret|loi|ordonnance)\s+n[°º]?\s*([0-9]{2,4}-[0-9]+)\b", re.IGNORECASE)
+_TITLE_TEXT_NUMBER = re.compile(r"\b(?:d[ée]cret|loi(?:\s+organique)?|ordonnance)\s+n[°º]?\s*([0-9]{2,4}-[0-9]+)\b", re.IGNORECASE)
+_TEXT_NUMBER_VALUE = re.compile(r"^[0-9]{2,4}-[0-9]+$")
 _LEGIFRANCE_URL_CID = re.compile(r"/(LEGIARTI[0-9]+|JORFARTI[0-9]+|LEGISCTA[0-9]+|LEGITEXT[0-9]+|JORFTEXT[0-9]+)(?=/|$)", re.IGNORECASE)
 
 
@@ -163,27 +162,35 @@ def _extract_url_cid(public_url: str) -> str:
     return matches[-1].upper() if matches else ""
 
 
+def _normalize_article_prefix(prefix: str) -> str:
+    return re.sub(r"[.\s-]+", "", prefix).upper()
+
+
 def _answer_cites_legal_reference(answer: str, ref: Mapping[str, object]) -> bool:
     number = str(ref.get("number") or "").strip()
     if number:
         return _answer_cites_article(answer, number)
     normalized_answer = answer.translate(_UNICODE_DASHES)
-    raw_title = str(ref.get("titre") or ref.get("title") or ref.get("text") or "").strip().translate(_UNICODE_DASHES)
+    raw_title = str(ref.get("title") or ref.get("titre") or ref.get("text") or "").strip().translate(_UNICODE_DASHES)
     for match in _TITLE_CODIFIED_ARTICLE.finditer(raw_title):
         if _answer_cites_article(normalized_answer, match.group(1)):
             return True
     for match in _TITLE_ARTICLE_RANGE.finditer(raw_title):
-        prefix, start_s, end_s = match.groups()
+        prefix, start_s, second_prefix, end_s = match.groups()
+        if second_prefix and _normalize_article_prefix(second_prefix) != _normalize_article_prefix(prefix):
+            continue
         start_i, end_i = int(start_s), int(end_s)
         if 0 <= end_i - start_i <= 20:
             for num in range(start_i, end_i + 1):
                 if _answer_cites_article(normalized_answer, f"{prefix}{num}"):
                     return True
     decret_number = str(ref.get("decret_number") or "").strip().translate(_UNICODE_DASHES)
-    if decret_number and re.search(rf"(?<![0-9]){re.escape(decret_number)}(?![0-9])", normalized_answer):
+    if _TEXT_NUMBER_VALUE.fullmatch(decret_number) and re.search(
+        rf"(?<![A-Za-z0-9-]){re.escape(decret_number)}(?![A-Za-z0-9-])", normalized_answer
+    ):
         return True
     for match in _TITLE_TEXT_NUMBER.finditer(raw_title):
-        if re.search(rf"(?<![0-9]){re.escape(match.group(1))}(?![0-9])", normalized_answer):
+        if re.search(rf"(?<![A-Za-z0-9-]){re.escape(match.group(1))}(?![A-Za-z0-9-])", normalized_answer):
             return True
     return False
 
