@@ -89,7 +89,7 @@ class ChatService:
         saving.result()
 
     def _export_trace(self, run: ChatRun, context: RunContext) -> None:
-        if self._trace_exporter is None:
+        if self._trace_exporter is None or not getattr(self._trace_exporter, "enabled", True):
             return
         try:
             elapsed_ms = run.metrics.elapsed_ms if run.metrics else 0
