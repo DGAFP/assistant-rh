@@ -114,20 +114,33 @@ class LegifranceDbWriter(ServicePublicDbWriter):
         table_name: str,
         create_sql: str,
         desired_columns: dict[str, str],
-        extra_indexes: list[sql.Composed],
+        extra_indexes: list[tuple[str, sql.Composed] | sql.Composed],
     ) -> None:
         with self._connect() as conn, conn.cursor() as cur:
-            try:
-                cur.execute("CREATE EXTENSION IF NOT EXISTS vector")
-            except psycopg.Error:
-                conn.rollback()
-
             cur.execute(
-                sql.SQL(create_sql).format(
-                    sql.Identifier(self.schema),
-                    sql.Identifier(table_name),
-                )
+                """
+                SELECT pg_has_role(current_user, tableowner, 'USAGE')
+                FROM pg_tables
+                WHERE schemaname = %s AND tablename = %s
+                """,
+                (self.schema, table_name),
             )
+            owner_row = cur.fetchone()
+            table_exists = owner_row is not None
+            can_manage_ddl = (not table_exists) or bool(owner_row[0])
+
+            if not table_exists:
+                try:
+                    cur.execute("CREATE EXTENSION IF NOT EXISTS vector")
+                except psycopg.Error:
+                    conn.rollback()
+
+                cur.execute(
+                    sql.SQL(create_sql).format(
+                        sql.Identifier(self.schema),
+                        sql.Identifier(table_name),
+                    )
+                )
 
             existing_columns = self._column_types(conn, table_name)
             for column_name, column_sql_type in desired_columns.items():
@@ -142,8 +155,24 @@ class LegifranceDbWriter(ServicePublicDbWriter):
                     )
                 )
 
-            for index_sql in extra_indexes:
-                cur.execute(index_sql)
+            if can_manage_ddl:
+                cur.execute(
+                    """
+                    SELECT indexname
+                    FROM pg_indexes
+                    WHERE schemaname = %s AND tablename = %s
+                    """,
+                    (self.schema, table_name),
+                )
+                existing_indexes = {str(row[0]) for row in cur.fetchall()}
+                for item in extra_indexes:
+                    if isinstance(item, tuple):
+                        index_name, index_sql = item
+                        if index_name in existing_indexes:
+                            continue
+                    else:
+                        index_sql = item
+                    cur.execute(index_sql)
             conn.commit()
 
     def ensure_legacy_target_table(self) -> None:
@@ -191,25 +220,37 @@ class LegifranceDbWriter(ServicePublicDbWriter):
             """,
             LEGACY_TARGET_COLUMNS,
             [
-                sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {}.{} (number)").format(
-                    sql.Identifier(f"idx_{self.legacy_table_name}_number"),
-                    sql.Identifier(self.schema),
-                    sql.Identifier(self.legacy_table_name),
+                (
+                    f"idx_{self.legacy_table_name}_number",
+                    sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {}.{} (number)").format(
+                        sql.Identifier(f"idx_{self.legacy_table_name}_number"),
+                        sql.Identifier(self.schema),
+                        sql.Identifier(self.legacy_table_name),
+                    ),
                 ),
-                sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {}.{} (cid)").format(
-                    sql.Identifier(f"idx_{self.legacy_table_name}_cid"),
-                    sql.Identifier(self.schema),
-                    sql.Identifier(self.legacy_table_name),
+                (
+                    f"idx_{self.legacy_table_name}_cid",
+                    sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {}.{} (cid)").format(
+                        sql.Identifier(f"idx_{self.legacy_table_name}_cid"),
+                        sql.Identifier(self.schema),
+                        sql.Identifier(self.legacy_table_name),
+                    ),
                 ),
-                sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {}.{} USING GIN (chunk_text_tsv)").format(
-                    sql.Identifier(f"idx_{self.legacy_table_name}_chunk_text_tsv"),
-                    sql.Identifier(self.schema),
-                    sql.Identifier(self.legacy_table_name),
+                (
+                    f"idx_{self.legacy_table_name}_chunk_text_tsv",
+                    sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {}.{} USING GIN (chunk_text_tsv)").format(
+                        sql.Identifier(f"idx_{self.legacy_table_name}_chunk_text_tsv"),
+                        sql.Identifier(self.schema),
+                        sql.Identifier(self.legacy_table_name),
+                    ),
                 ),
-                sql.SQL("CREATE UNIQUE INDEX IF NOT EXISTS {} ON {}.{} (chunk_id)").format(
-                    sql.Identifier(f"idx_{self.legacy_table_name}_chunk_id_unique"),
-                    sql.Identifier(self.schema),
-                    sql.Identifier(self.legacy_table_name),
+                (
+                    f"idx_{self.legacy_table_name}_chunk_id_unique",
+                    sql.SQL("CREATE UNIQUE INDEX IF NOT EXISTS {} ON {}.{} (chunk_id)").format(
+                        sql.Identifier(f"idx_{self.legacy_table_name}_chunk_id_unique"),
+                        sql.Identifier(self.schema),
+                        sql.Identifier(self.legacy_table_name),
+                    ),
                 ),
             ],
         )
@@ -272,25 +313,37 @@ class LegifranceDbWriter(ServicePublicDbWriter):
             """,
             MODERN_TARGET_COLUMNS,
             [
-                sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {}.{} (short_id)").format(
-                    sql.Identifier(f"idx_{self.modern_table_name}_short_id"),
-                    sql.Identifier(self.schema),
-                    sql.Identifier(self.modern_table_name),
+                (
+                    f"idx_{self.modern_table_name}_short_id",
+                    sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {}.{} (short_id)").format(
+                        sql.Identifier(f"idx_{self.modern_table_name}_short_id"),
+                        sql.Identifier(self.schema),
+                        sql.Identifier(self.modern_table_name),
+                    ),
                 ),
-                sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {}.{} (cid)").format(
-                    sql.Identifier(f"idx_{self.modern_table_name}_cid"),
-                    sql.Identifier(self.schema),
-                    sql.Identifier(self.modern_table_name),
+                (
+                    f"idx_{self.modern_table_name}_cid",
+                    sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {}.{} (cid)").format(
+                        sql.Identifier(f"idx_{self.modern_table_name}_cid"),
+                        sql.Identifier(self.schema),
+                        sql.Identifier(self.modern_table_name),
+                    ),
                 ),
-                sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {}.{} (section_id)").format(
-                    sql.Identifier(f"idx_{self.modern_table_name}_section_id"),
-                    sql.Identifier(self.schema),
-                    sql.Identifier(self.modern_table_name),
+                (
+                    f"idx_{self.modern_table_name}_section_id",
+                    sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {}.{} (section_id)").format(
+                        sql.Identifier(f"idx_{self.modern_table_name}_section_id"),
+                        sql.Identifier(self.schema),
+                        sql.Identifier(self.modern_table_name),
+                    ),
                 ),
-                sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {}.{} USING GIN (text_tsv)").format(
-                    sql.Identifier(f"idx_{self.modern_table_name}_text_tsv"),
-                    sql.Identifier(self.schema),
-                    sql.Identifier(self.modern_table_name),
+                (
+                    f"idx_{self.modern_table_name}_tsv",
+                    sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {}.{} USING GIN (text_tsv)").format(
+                        sql.Identifier(f"idx_{self.modern_table_name}_tsv"),
+                        sql.Identifier(self.schema),
+                        sql.Identifier(self.modern_table_name),
+                    ),
                 ),
             ],
         )

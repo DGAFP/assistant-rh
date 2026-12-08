@@ -1,0 +1,185 @@
+name: Build Ingestion & Observability Images (Kapsule)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: "Environnement GitHub Kapsule cible"
+        required: true
+        type: choice
+        default: kapsule-production
+        options:
+          - kapsule-staging
+          - kapsule-production
+      images:
+        description: "Liste d'images séparées par virgule ou 'all' (9 images)"
+        required: false
+        default: "all"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-ingestion-images-${{ inputs.target_environment }}
+  cancel-in-progress: false
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - name: Select images to build
+        id: select
+        env:
+          REQUESTED: ${{ inputs.images }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+
+          catalog = [
+              {"name": "service-public-pipeline", "dockerfile": "docker/Dockerfile.service_public_pipeline"},
+              {"name": "service-public-ingestion", "dockerfile": "docker/Dockerfile.service_public_ingestion"},
+              {"name": "legifrance-bulk-dump", "dockerfile": "docker/Dockerfile.legifrance_bulk_dump"},
+              {"name": "legifrance-pipeline", "dockerfile": "docker/Dockerfile.legifrance_pipeline"},
+              {"name": "legifrance-ingestion", "dockerfile": "docker/Dockerfile.legifrance_ingestion"},
+              {"name": "pdf-sources-pipeline", "dockerfile": "docker/Dockerfile.pdf_sources_pipeline"},
+              {"name": "embeddings-job", "dockerfile": "docker/Dockerfile.embeddings_job"},
+              {"name": "rag-health-exporter", "dockerfile": "docker/Dockerfile.rag_health_exporter"},
+              {"name": "feedback-grist-sync", "dockerfile": "docker/Dockerfile.feedback_grist_sync"},
+          ]
+          requested = (os.environ.get("REQUESTED") or "all").strip()
+          if requested == "all" or not requested:
+              selected = catalog
+          else:
+              wanted = {item.strip() for item in requested.split(",") if item.strip()}
+              known = {item["name"] for item in catalog}
+              unknown = sorted(wanted - known)
+              if unknown:
+                  print(f"Unknown image(s): {', '.join(unknown)}", file=sys.stderr)
+                  sys.exit(1)
+              selected = [item for item in catalog if item["name"] in wanted]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+              handle.write(f"matrix={json.dumps({'include': selected})}\n")
+          PY
+
+  build:
+    needs: select
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: ${{ inputs.target_environment }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJson(needs.select.outputs.matrix) }}
+    env:
+      PRODUCTION_REGISTRY: ${{ vars.API_PRODUCTION_REGISTRY }}
+      DOCKER_CONFIG: /tmp/ingestion-registry-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Resolve target registry
+        env:
+          TARGET_ENVIRONMENT: ${{ inputs.target_environment }}
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET_ENVIRONMENT" == "kapsule-staging" ]]; then
+            TARGET_REGISTRY="rg.fr-par.scw.cloud/assistant-rh-staging"
+          else
+            TARGET_REGISTRY="${PRODUCTION_REGISTRY:-rg.fr-par.scw.cloud/assistant-rh-production}"
+          fi
+          echo "TARGET_REGISTRY=${TARGET_REGISTRY}" >> "$GITHUB_ENV"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Login to Scaleway Container Registry
+        env:
+          REGISTRY_KEY: ${{ secrets.SCW_REGISTRY_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$REGISTRY_KEY"
+          mkdir -m 700 -p "$DOCKER_CONFIG"
+          printf '%s' "$REGISTRY_KEY" | docker login "${TARGET_REGISTRY%%/*}" -u nologin --password-stdin
+
+      - name: Build and push ${{ matrix.name }}
+        id: build
+        env:
+          IMAGE_NAME: ${{ matrix.name }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+        run: |
+          set -euo pipefail
+          IMAGE_BASE="${TARGET_REGISTRY}/${IMAGE_NAME}"
+          TAG="sha-${GITHUB_SHA}"
+          DIGEST_FILE="$RUNNER_TEMP/${IMAGE_NAME}.digest"
+          docker buildx build \
+            --platform linux/amd64 \
+            -f "${DOCKERFILE}" \
+            -t "${IMAGE_BASE}:${TAG}" \
+            --iidfile "$RUNNER_TEMP/iid" \
+            --metadata-file "$RUNNER_TEMP/metadata.json" \
+            --push \
+            .
+          DIGEST=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$RUNNER_TEMP/metadata.json")
+          test -n "$DIGEST"
+          printf '%s' "$DIGEST" > "$DIGEST_FILE"
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "Published ${IMAGE_BASE}@${DIGEST}"
+
+      - name: Upload image digest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: digest-${{ matrix.name }}
+          path: ${{ runner.temp }}/${{ matrix.name }}.digest
+          retention-days: 7
+
+      - name: Cleanup registry credentials
+        if: always()
+        run: rm -rf "$DOCKER_CONFIG"
+
+  digests:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all digests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digests
+
+      - name: Assemble digests.json and publish summary
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          result = {}
+          for path in sorted(Path("digests").glob("*.digest")):
+              result[path.stem] = path.read_text(encoding="utf-8").strip()
+
+          Path("digests.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          summary = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          lines = ["## Published Kapsule Ingestion & Observability Digests", "", "| Image | Digest |", "|---|---|"]
+          for name, digest in sorted(result.items()):
+              lines.append(f"| `{name}` | `{digest}` |")
+          lines.extend([
+              "",
+              "Pour épingler ces digests dans `deploy/ingestion/*.yaml` :",
+              "```bash",
+              "python3 scripts/k8s_data_jobs.py pin-digests --digests-file digests.json",
+              "```",
+          ])
+          with summary.open("a", encoding="utf-8") as handle:
+              handle.write("\n".join(lines) + "\n")
+          PY
+
+      - name: Upload consolidated digests.json
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ingestion-image-digests-${{ github.sha }}
+          path: digests.json
+          retention-days: 30

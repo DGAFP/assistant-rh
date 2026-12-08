@@ -1,0 +1,171 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: data-pdf-mso-delta
+  namespace: assistant-rh-ingestion
+  labels:
+    app: data-pdf-mso-delta
+    app.kubernetes.io/part-of: assistant-rh
+    assistant-rh/pipeline: pdf-mso
+spec:
+  schedule: "45 3 * * *"
+  timeZone: Europe/Paris
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    metadata:
+      labels:
+        app: data-pdf-mso-delta
+        app.kubernetes.io/part-of: assistant-rh
+        assistant-rh/pipeline: pdf-mso
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 14400
+      ttlSecondsAfterFinished: 604800
+      template:
+        metadata:
+          labels:
+            app: data-pdf-mso-delta
+            app.kubernetes.io/part-of: assistant-rh
+            assistant-rh/pipeline: pdf-mso
+        spec:
+          serviceAccountName: data-ingestion
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: scw-registry
+          nodeSelector:
+            k8s.scaleway.com/workload: ingestion
+          tolerations:
+            - key: k8s.scaleway.com/workload
+              operator: Equal
+              value: ingestion
+              effect: NoSchedule
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: medallion-ingest
+              image: rg.fr-par.scw.cloud/assistant-rh-production/pdf-sources-pipeline@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              command:
+                - data-ingestion
+                - mso
+                - medallion
+                - --target-env
+                - prod
+                - --ingest
+                - --sync-object-storage
+              envFrom:
+                - configMapRef:
+                    name: data-ingestion-config
+                - secretRef:
+                    name: ingestion-runtime
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 1000m
+                  memory: 2Gi
+                limits:
+                  cpu: 2000m
+                  memory: 4Gi
+              volumeMounts:
+                - name: database-ca
+                  mountPath: /etc/scaleway-ca
+                  readOnly: true
+                - name: scratch-data
+                  mountPath: /app/data
+                - name: scratch-tmp
+                  mountPath: /tmp
+            - name: embeddings
+              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              command:
+                - data-ingestion
+                - embeddings
+                - mso
+                - --dsn-env
+                - SCW_POSTGRES_DSN
+              envFrom:
+                - configMapRef:
+                    name: data-ingestion-config
+                - secretRef:
+                    name: ingestion-runtime
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 1000m
+                  memory: 4Gi
+                limits:
+                  cpu: 2000m
+                  memory: 8Gi
+              volumeMounts:
+                - name: database-ca
+                  mountPath: /etc/scaleway-ca
+                  readOnly: true
+                - name: scratch-data
+                  mountPath: /app/data
+                - name: scratch-tmp
+                  mountPath: /tmp
+          containers:
+            - name: embedding-coverage-gate
+              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              command:
+                - data-ingestion
+                - embeddings
+                - mso
+                - --dsn-env
+                - RAG_HEALTH_POSTGRES_DSN
+                - --check-only
+                - --coverage-min-pct
+                - "100"
+                - --allow-empty-corpus
+                - mso
+              envFrom:
+                - configMapRef:
+                    name: data-ingestion-config
+                - secretRef:
+                    name: rag-health-runtime
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: 1000m
+                  memory: 1Gi
+              volumeMounts:
+                - name: database-ca
+                  mountPath: /etc/scaleway-ca
+                  readOnly: true
+                - name: scratch-tmp
+                  mountPath: /tmp
+          volumes:
+            - name: database-ca
+              secret:
+                secretName: scaleway-database-ca
+            - name: scratch-data
+              emptyDir:
+                sizeLimit: 6Gi
+            - name: scratch-tmp
+              emptyDir:
+                sizeLimit: 4Gi
