@@ -80,18 +80,24 @@ def create_chat_service(
         )
         generator_llm = ChatGateway(client, primary=endpoint(config.generation.provider.value, config.generation.model), fallback=fallback)
         reranker = RerankerGateway(client, endpoint("albert", environment.get("ALBERT_RERANK_MODEL", "openweight-rerank")))
+        preserve_legifrance = environment.get("API_PRESERVE_LEGIFRANCE_SECTION", "").strip().lower() in {"1", "true", "yes"}
         return Pipeline(
             config=config,
             query=QueryProcessor(config=config.query_processor, acronyms=acronyms, prompts=prompts, packaged_prompts=packaged, llm=intent_llm),
             retriever=Retriever(search=search, embeddings=embeddings, sources=tuple(table.source for table in catalogue)),
-            aggregator=SectionAggregator(config=config.aggregation, content_store=content, reranker=reranker),
+            aggregator=SectionAggregator(
+                config=config.aggregation,
+                content_store=content,
+                reranker=reranker,
+                preserve_legifrance_section=preserve_legifrance,
+            ),
             selector=ContextSelector(
                 config=config.selector,
                 prompts=prompts,
                 packaged_prompts=packaged,
                 llm=selector_llm,
                 preserve_ministry_section=True,
-                preserve_legifrance_section=True,
+                preserve_legifrance_section=preserve_legifrance,
             ),
             builder=ContextBuilder(config=config.context, content_store=content),
             generator=Generator(config=config.generation, prompts=prompts, packaged_prompts=packaged, llm=generator_llm),

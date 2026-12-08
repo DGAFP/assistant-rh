@@ -35,6 +35,7 @@ spec:
             - {name: API_METRICS_PORT, value: {{ .Values.metricsPort | quote }}}
             - {name: API_STREAM_WORKERS, value: {{ required "streamWorkers requis" .Values.streamWorkers | quote }}}
             - {name: API_DB_SEARCH_TIMEOUT_SECONDS, value: {{ required "sqlSearchAdmissionTimeoutSeconds requis" .Values.sqlSearchAdmissionTimeoutSeconds | quote }}}
+            - {name: API_PRESERVE_LEGIFRANCE_SECTION, value: {{ .Values.preserveLegifranceSection | default false | quote }}}
             - {name: PGSSLMODE, value: verify-ca}
             - {name: PGSSLROOTCERT, value: /etc/scaleway-ca/postgres.pem}
           envFrom:

@@ -4,6 +4,8 @@ replicas: 2
 streamWorkers: 50
 # Délai d'admission SQL staging ; pool, connexions et timeout SQL inchangés.
 sqlSearchAdmissionTimeoutSeconds: 30
+# Préserve une section Légifrance pertinente dans le rerank et le sélecteur.
+preserveLegifranceSection: true
 # Port interne distinct du trafic utilisateur ; une seule instance Uvicorn par pod.
 metricsPort: 9109
 image:
