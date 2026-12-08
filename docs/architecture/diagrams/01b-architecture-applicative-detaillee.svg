@@ -1,0 +1,199 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 1280 760" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-applicative-detaillee-title architecture-applicative-detaillee-desc" id="d-01b-architecture-applicative-detaillee-root">
+        <title id="architecture-applicative-detaillee-title">Architecture applicative complète — composants, ports et flux</title>
+        <desc id="architecture-applicative-detaillee-desc">Vue technique détaillée reliant Conversations (Vite, Django, Celery, ProConnect, TEM), les quatre couches de l&#x27;API FastAPI hexagonale, Albert/Scaleway AI, PostgreSQL, Redis, S3, Grist et Cockpit.</desc>
+        <defs>
+      <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
+      #d-01b-architecture-applicative-detaillee-root { --color-paper:  #ffffff;
+      --color-ink:    #161616;
+      --color-muted:  #3a3a3a;
+      --color-accent: #000091;
+      --font-sans:    'Geist', system-ui, sans-serif;
+      --font-serif:   'Instrument Serif', 'Noto Serif', serif;
+      --font-mono:    'Geist Mono', ui-monospace, monospace; }
+      #d-01b-architecture-applicative-detaillee-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-01b-architecture-applicative-detaillee-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#d-01b-architecture-applicative-detaillee-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="d-01b-architecture-applicative-detaillee-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#3a3a3a"/></marker>
+          <marker id="d-01b-architecture-applicative-detaillee-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#000091"/></marker>
+          <marker id="d-01b-architecture-applicative-detaillee-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#0063cb"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#ffffff"/>
+        <rect x="24" y="36" width="1232" height="148" rx="8" fill="#161616" stroke="#161616" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.12"/>
+        <rect x="36" y="40" width="432" height="12" rx="2" fill="#ffffff"/>
+        <text x="252" y="49" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">1. EXPÉRIENCE UTILISATEUR, IDENTITÉ &amp; DÉLÉGATION · NAMESPACE CONVERSATIONS</text>
+        <rect x="24" y="208" width="780" height="232" rx="8" fill="#161616" stroke="#161616" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.12"/>
+        <rect x="36" y="212" width="396" height="12" rx="2" fill="#ffffff"/>
+        <text x="234" y="221" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">2. API ASSISTANT RH (FASTAPI HEXAGONAL) · NAMESPACE ASSISTANT-RH-API</text>
+        <rect x="828" y="208" width="428" height="232" rx="8" fill="#161616" stroke="#161616" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.12"/>
+        <rect x="840" y="212" width="208" height="12" rx="2" fill="#ffffff"/>
+        <text x="944" y="221" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">3. FOURNISSEURS IA &amp; OBSERVABILITÉ</text>
+        <rect x="24" y="464" width="1232" height="224" rx="8" fill="#161616" stroke="#161616" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.12"/>
+        <rect x="36" y="468" width="268" height="12" rx="2" fill="#ffffff"/>
+        <text x="170" y="477" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">4. PERSISTANCE, CORPUS, INGESTION &amp; REPORTING</text>
+        <line x1="180" y1="120" x2="228" y2="120" stroke="#0063cb" stroke-width="1.2" marker-end="url(#d-01b-architecture-applicative-detaillee-arrow-link)"/>
+        <line x1="404" y1="120" x2="456" y2="120" stroke="#0063cb" stroke-width="1.2" marker-end="url(#d-01b-architecture-applicative-detaillee-arrow-link)"/>
+        <line x1="680" y1="120" x2="732" y2="120" stroke="#3a3a3a" stroke-width="1.2" marker-end="url(#d-01b-architecture-applicative-detaillee-arrow)"/>
+        <line x1="900" y1="120" x2="964" y2="120" stroke="#0063cb" stroke-width="1.2" marker-end="url(#d-01b-architecture-applicative-detaillee-arrow-link)"/>
+        <path d="M 568,156 V 188 Q 568,196 560,196 H 136 Q 128,196 128,204 V 248" fill="none" stroke="#000091" stroke-width="1.4" marker-end="url(#d-01b-architecture-applicative-detaillee-arrow-accent)"/>
+        <line x1="216" y1="336" x2="252" y2="336" stroke="#000091" stroke-width="1.4" marker-end="url(#d-01b-architecture-applicative-detaillee-arrow-accent)"/>
+        <path d="M 516,304 H 544 Q 552,304 552,296 V 296 Q 552,288 560,288 H 580" fill="none" stroke="#3a3a3a" stroke-width="1.2" marker-end="url(#d-01b-architecture-applicative-detaillee-arrow)"/>
+        <path d="M 516,368 H 544 Q 552,368 552,376 V 380 Q 552,388 560,388 H 580" fill="none" stroke="#3a3a3a" stroke-width="1.2" marker-end="url(#d-01b-architecture-applicative-detaillee-arrow)"/>
+        <line x1="784" y1="288" x2="848" y2="288" stroke="#0063cb" stroke-width="1.2" marker-end="url(#d-01b-architecture-applicative-detaillee-arrow-link)"/>
+        <path d="M 784,312 H 812 Q 820,312 820,320 V 388 Q 820,396 828,396 H 848" fill="none" stroke="#3a3a3a" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#d-01b-architecture-applicative-detaillee-arrow)"/>
+        <path d="M 680,420 V 444 Q 680,452 672,452 H 416 Q 408,452 408,460 V 504" fill="none" stroke="#000091" stroke-width="1.4" marker-end="url(#d-01b-architecture-applicative-detaillee-arrow-accent)"/>
+        <line x1="536" y1="540" x2="588" y2="540" stroke="#3a3a3a" stroke-width="1.2" marker-end="url(#d-01b-architecture-applicative-detaillee-arrow)"/>
+        <line x1="780" y1="540" x2="828" y2="540" stroke="#3a3a3a" stroke-width="1.2" marker-end="url(#d-01b-architecture-applicative-detaillee-arrow)"/>
+        <line x1="1012" y1="540" x2="1068" y2="540" stroke="#0063cb" stroke-width="1.2" marker-end="url(#d-01b-architecture-applicative-detaillee-arrow-link)"/>
+        <path d="M 684,504 V 456 Q 684,448 692,448 H 928 Q 936,448 936,440 V 424" fill="none" stroke="#3a3a3a" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#d-01b-architecture-applicative-detaillee-arrow)"/>
+        <rect x="184" y="100" width="40" height="12" rx="2" fill="#ffffff"/>
+        <text x="204" y="109" fill="#0063cb" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HTTPS</text>
+        <rect x="416" y="100" width="28" height="12" rx="2" fill="#ffffff"/>
+        <text x="430" y="109" fill="#0063cb" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SSE</text>
+        <rect x="680" y="100" width="48" height="12" rx="2" fill="#ffffff"/>
+        <text x="704" y="109" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CELERY</text>
+        <rect x="912" y="100" width="36" height="12" rx="2" fill="#ffffff"/>
+        <text x="930" y="109" fill="#0063cb" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">OIDC</text>
+        <rect x="284" y="180" width="136" height="12" rx="2" fill="#ffffff"/>
+        <text x="352" y="189" fill="#000091" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SSE · ED25519 · REQ_ID</text>
+        <rect x="800" y="268" width="28" height="12" rx="2" fill="#ffffff"/>
+        <text x="814" y="277" fill="#0063cb" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">LLM</text>
+        <rect x="796" y="352" width="36" height="12" rx="2" fill="#ffffff"/>
+        <text x="814" y="361" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">OTLP</text>
+        <rect x="504" y="436" width="76" height="12" rx="2" fill="#ffffff"/>
+        <text x="542" y="445" fill="#000091" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TLS ARH_API</text>
+        <rect x="548" y="520" width="24" height="12" rx="2" fill="#ffffff"/>
+        <text x="560" y="529" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">RO</text>
+        <rect x="792" y="520" width="24" height="12" rx="2" fill="#ffffff"/>
+        <text x="804" y="529" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">RO</text>
+        <rect x="1020" y="520" width="40" height="12" rx="2" fill="#ffffff"/>
+        <text x="1040" y="529" fill="#0063cb" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HTTPS</text>
+        <rect x="860" y="436" width="40" height="12" rx="2" fill="#ffffff"/>
+        <text x="880" y="445" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">:9108</text>
+        <rect x="40" y="84" width="140" height="72" rx="6" fill="#ffffff"/>
+        <rect x="40" y="84" width="140" height="72" rx="6" fill="#3a3a3a" stroke="#555555" stroke-width="1" fill-opacity="0.08"/>
+        <rect x="48" y="90" width="28" height="12" rx="2" fill="none" stroke="#555555" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="62" y="99" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">EXT</text>
+        <text x="110" y="124" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Agent public</text>
+        <text x="110" y="140" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Navigateur HTTPS</text>
+        <rect x="228" y="84" width="176" height="72" rx="6" fill="#ffffff"/>
+        <rect x="228" y="84" width="176" height="72" rx="6" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <rect x="236" y="90" width="28" height="12" rx="2" fill="none" stroke="#161616" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="250" y="99" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SPA</text>
+        <text x="316" y="124" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Frontend Vite</text>
+        <text x="316" y="140" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Nginx · SSE · Citations</text>
+        <rect x="456" y="84" width="224" height="72" rx="6" fill="#ffffff"/>
+        <rect x="456" y="84" width="224" height="72" rx="6" fill="#000091" stroke="#000091" stroke-width="1" fill-opacity="0.05"/>
+        <rect x="464" y="90" width="32" height="12" rx="2" fill="none" stroke="#000091" stroke-width="0.8" stroke-opacity="0.45"/>
+        <text x="480" y="99" fill="#000091" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">BACK</text>
+        <text x="672" y="152" fill="#000091" font-size="28" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end" fill-opacity="0.10">01</text>
+        <text x="568" y="124" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Backend Django</text>
+        <text x="568" y="140" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Habilitations · Ed25519</text>
+        <rect x="732" y="84" width="168" height="72" rx="6" fill="#ffffff"/>
+        <rect x="732" y="84" width="168" height="72" rx="6" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <rect x="740" y="90" width="32" height="12" rx="2" fill="none" stroke="#161616" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="756" y="99" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">WORK</text>
+        <text x="816" y="124" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Worker Celery</text>
+        <text x="816" y="140" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Tâches asynchrones</text>
+        <rect x="964" y="84" width="272" height="72" rx="6" fill="#ffffff"/>
+        <rect x="964" y="84" width="272" height="72" rx="6" fill="#161616" stroke="#161616" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.32"/>
+        <rect x="972" y="90" width="28" height="12" rx="2" fill="none" stroke="#161616" stroke-width="0.8" stroke-opacity="0.25"/>
+        <text x="986" y="99" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">IDP</text>
+        <text x="1100" y="124" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">ProConnect &amp; Scaleway TEM</text>
+        <text x="1100" y="140" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">OIDC · Invitations email</text>
+        <rect x="40" y="248" width="176" height="172" rx="6" fill="#ffffff"/>
+        <rect x="40" y="248" width="176" height="172" rx="6" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <rect x="48" y="254" width="32" height="12" rx="2" fill="none" stroke="#161616" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="64" y="263" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">HTTP</text>
+        <text x="128" y="338" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">handlers/ (FastAPI)</text>
+        <text x="128" y="354" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">/v1/chat · /models · :9109</text>
+        <rect x="252" y="248" width="264" height="172" rx="6" fill="#ffffff"/>
+        <rect x="252" y="248" width="264" height="172" rx="6" fill="#000091" stroke="#000091" stroke-width="1" fill-opacity="0.05"/>
+        <rect x="260" y="254" width="32" height="12" rx="2" fill="none" stroke="#000091" stroke-width="0.8" stroke-opacity="0.45"/>
+        <text x="276" y="263" fill="#000091" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CORE</text>
+        <text x="508" y="416" fill="#000091" font-size="28" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end" fill-opacity="0.10">02</text>
+        <text x="384" y="338" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">core/ · Pipeline RAG V3 · ports/</text>
+        <text x="384" y="354" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Chat · Catalog · Feedback · Reporting</text>
+        <rect x="580" y="248" width="204" height="76" rx="6" fill="#ffffff"/>
+        <rect x="580" y="248" width="204" height="76" rx="6" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <rect x="588" y="254" width="28" height="12" rx="2" fill="none" stroke="#161616" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="602" y="263" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">GW</text>
+        <text x="682" y="290" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">gateways/ (httpx)</text>
+        <text x="682" y="306" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Albert · SCW · S3 · OTLP · Ed25519</text>
+        <rect x="580" y="344" width="204" height="76" rx="6" fill="#ffffff"/>
+        <rect x="580" y="344" width="204" height="76" rx="6" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <rect x="588" y="350" width="28" height="12" rx="2" fill="none" stroke="#161616" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="602" y="359" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SQL</text>
+        <text x="682" y="386" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">db/ (psycopg3)</text>
+        <text x="682" y="402" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">search · runs · feedback · rep</text>
+        <rect x="848" y="248" width="388" height="80" rx="6" fill="#ffffff"/>
+        <rect x="848" y="248" width="388" height="80" rx="6" fill="#161616" stroke="#161616" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.32"/>
+        <rect x="856" y="254" width="28" height="12" rx="2" fill="none" stroke="#161616" stroke-width="0.8" stroke-opacity="0.25"/>
+        <text x="870" y="263" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AI</text>
+        <text x="1042" y="292" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Albert API (DINUM) &amp; Scaleway AI</text>
+        <text x="1042" y="308" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">LLM · Embeddings BGE-m3 · Rerank · Fallback</text>
+        <rect x="848" y="348" width="388" height="76" rx="6" fill="#ffffff"/>
+        <rect x="848" y="348" width="388" height="76" rx="6" fill="#161616" stroke="#3a3a3a" stroke-width="1" fill-opacity="0.05"/>
+        <rect x="856" y="354" width="28" height="12" rx="2" fill="none" stroke="#3a3a3a" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="870" y="363" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">OBS</text>
+        <text x="1042" y="390" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Grafana Alloy → Scaleway Cockpit</text>
+        <text x="1042" y="406" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Scrape :9108/:9109 · OTLP :4318 · Mimir/Loki/Tempo</text>
+        <rect x="40" y="504" width="212" height="72" rx="6" fill="#ffffff"/>
+        <rect x="40" y="504" width="212" height="72" rx="6" fill="#161616" stroke="#3a3a3a" stroke-width="1" fill-opacity="0.05"/>
+        <rect x="48" y="510" width="32" height="12" rx="2" fill="none" stroke="#3a3a3a" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="64" y="519" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CONV</text>
+        <text x="146" y="544" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">PG conversations &amp; Redis</text>
+        <text x="146" y="560" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Base Django · Cache &amp; Broker</text>
+        <rect x="284" y="504" width="252" height="72" rx="6" fill="#ffffff"/>
+        <rect x="284" y="504" width="252" height="72" rx="6" fill="#161616" stroke="#3a3a3a" stroke-width="1" fill-opacity="0.05"/>
+        <rect x="292" y="510" width="32" height="12" rx="2" fill="none" stroke="#3a3a3a" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="308" y="519" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">PG17</text>
+        <text x="410" y="544" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">PostgreSQL assistant_rh</text>
+        <text x="410" y="560" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">pgvector · 7 corpus · runs · settings</text>
+        <rect x="588" y="504" width="192" height="72" rx="6" fill="#ffffff"/>
+        <rect x="588" y="504" width="192" height="72" rx="6" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <rect x="596" y="510" width="28" height="12" rx="2" fill="none" stroke="#161616" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="610" y="519" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">EXP</text>
+        <text x="684" y="544" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">rag-health-exporter</text>
+        <text x="684" y="560" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">:9108 · corpus · évals · usage</text>
+        <rect x="828" y="504" width="184" height="72" rx="6" fill="#ffffff"/>
+        <rect x="828" y="504" width="184" height="72" rx="6" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <rect x="836" y="510" width="32" height="12" rx="2" fill="none" stroke="#161616" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="852" y="519" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CRON</text>
+        <text x="920" y="544" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">feedback-grist-sync</text>
+        <text x="920" y="560" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">*/15 · observability RO</text>
+        <rect x="1068" y="504" width="168" height="72" rx="6" fill="#ffffff"/>
+        <rect x="1068" y="504" width="168" height="72" rx="6" fill="#161616" stroke="#161616" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.32"/>
+        <rect x="1076" y="510" width="28" height="12" rx="2" fill="none" stroke="#161616" stroke-width="0.8" stroke-opacity="0.25"/>
+        <text x="1090" y="519" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">EXT</text>
+        <text x="1152" y="544" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Grist Produit</text>
+        <text x="1152" y="560" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Feedbacks · Questions</text>
+        <rect x="40" y="600" width="560" height="68" rx="6" fill="#ffffff"/>
+        <rect x="40" y="600" width="560" height="68" rx="6" fill="#161616" stroke="#3a3a3a" stroke-width="1" fill-opacity="0.05"/>
+        <rect x="48" y="606" width="32" height="12" rx="2" fill="none" stroke="#3a3a3a" stroke-width="0.8" stroke-opacity="0.35"/>
+        <text x="64" y="615" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">DATA</text>
+        <text x="320" y="638" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">CLI data-ingestion &amp; Jobs Scaleway Serverless (Médaillon)</text>
+        <text x="320" y="654" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Légifrance · Service-Public · PDF MATTE/MI/MSO/MASA · RGRH → S3 Bronze/Silver/Gold → PG</text>
+        <rect x="636" y="600" width="600" height="68" rx="6" fill="#ffffff"/>
+        <rect x="636" y="600" width="600" height="68" rx="6" fill="#161616" stroke="#161616" stroke-width="1" stroke-dasharray="4,3" fill-opacity="0.02" stroke-opacity="0.28"/>
+        <rect x="644" y="606" width="28" height="12" rx="2" fill="none" stroke="#161616" stroke-width="0.8" stroke-opacity="0.22"/>
+        <text x="658" y="615" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">OPS</text>
+        <text x="936" y="638" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Streamlit admin/ops (legacy) &amp; Évaluations D3 canoniques</text>
+        <text x="936" y="654" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Admin DB directe allowlistée (hors chemin public) · Runner Goldset conformance HTTP</text>
+        <line x1="32" y1="716" x2="1248" y2="716" stroke="#161616" stroke-width="0.8" stroke-opacity="0.12"/>
+        <text x="32" y="734" fill="#555555" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LÉGENDE</text>
+        <rect x="120" y="724" width="16" height="12" rx="3" fill="#000091" stroke="#000091" stroke-width="1" fill-opacity="0.05"/>
+        <text x="144" y="734" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Focal (Django / Core RAG)</text>
+        <rect x="312" y="724" width="16" height="12" rx="3" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <text x="336" y="734" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Composant applicatif</text>
+        <rect x="476" y="724" width="16" height="12" rx="3" fill="#161616" stroke="#3a3a3a" stroke-width="1" fill-opacity="0.05"/>
+        <text x="500" y="734" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Stockage / Obs / Data</text>
+        <rect x="645" y="724" width="16" height="12" rx="3" fill="#161616" stroke="#161616" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.32"/>
+        <text x="669" y="734" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Service externe</text>
+        <rect x="781" y="724" width="16" height="12" rx="3" fill="#161616" stroke="#161616" stroke-width="1" stroke-dasharray="3,2" fill-opacity="0.02" stroke-opacity="0.28"/>
+        <text x="805" y="734" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Legacy / hors public</text>
+        <line x1="945" y1="731" x2="965" y2="731" stroke="#000091" stroke-width="1.4"/>
+        <text x="969" y="734" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Flux principal</text>
+      </svg>

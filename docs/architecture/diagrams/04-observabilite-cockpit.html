@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Collecte télémétrie, filtrage PII, traces OTLP &amp; alerting</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:  #ffffff;
+      --color-ink:    #161616;
+      --color-muted:  #3a3a3a;
+      --color-accent: #000091;
+      --font-sans:    'Geist', system-ui, sans-serif;
+      --font-serif:   'Instrument Serif', 'Noto Serif', serif;
+      --font-mono:    'Geist Mono', ui-monospace, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+    svg { width: 100%; min-width: 1320px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Observabilité · Scaleway Cockpit &amp; Grafana Alloy</p>
+    <h1>Collecte télémétrie, filtrage PII, traces OTLP &amp; alerting</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1320 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="observabilite-cockpit-title observabilite-cockpit-desc">
+        <title id="observabilite-cockpit-title">Collecte télémétrie, filtrage PII, traces OTLP &amp; alerting</title>
+        <desc id="observabilite-cockpit-desc">Quatre colonnes : sources Kapsule et sonde externe Serverless, pipelines Grafana Alloy (scrape, filtre PII Loki, OTLP :4318), stockage Cockpit (Mimir, Loki, Tempo) et exploitation (5 dashboards, Alertmanager).</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#3a3a3a"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#000091"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#0063cb"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#ffffff"/>
+        <rect x="24" y="36" width="304" height="444" rx="8" fill="rgba(22,22,22,0.02)" stroke="rgba(22,22,22,0.12)" stroke-width="0.8"/>
+        <rect x="36" y="40" width="200" height="12" rx="2" fill="#ffffff"/>
+        <text x="136" y="49" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">1. SOURCES (KAPSULE &amp; SERVERLESS)</text>
+        <rect x="364" y="36" width="296" height="444" rx="8" fill="rgba(22,22,22,0.02)" stroke="rgba(22,22,22,0.12)" stroke-width="0.8"/>
+        <rect x="376" y="40" width="200" height="12" rx="2" fill="#ffffff"/>
+        <text x="476" y="49" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">2. GRAFANA ALLOY (NS: MONITORING)</text>
+        <rect x="696" y="36" width="268" height="444" rx="8" fill="rgba(22,22,22,0.02)" stroke="rgba(22,22,22,0.12)" stroke-width="0.8"/>
+        <rect x="708" y="40" width="172" height="12" rx="2" fill="#ffffff"/>
+        <text x="794" y="49" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">3. SCALEWAY COCKPIT (FR-PAR)</text>
+        <rect x="1000" y="36" width="296" height="444" rx="8" fill="rgba(22,22,22,0.02)" stroke="rgba(22,22,22,0.12)" stroke-width="0.8"/>
+        <rect x="1012" y="40" width="164" height="12" rx="2" fill="#ffffff"/>
+        <text x="1094" y="49" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">4. EXPLOITATION &amp; ALERTING</text>
+        <path d="M 312,108 H 336 Q 344,108 344,116 V 136 Q 344,144 352,144 H 380" fill="none" stroke="#3a3a3a" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="312" y1="188" x2="380" y2="188" stroke="#3a3a3a" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M 312,268 H 336 Q 344,268 344,260 V 216 Q 344,208 352,208 H 380" fill="none" stroke="#0063cb" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <line x1="312" y1="344" x2="380" y2="344" stroke="#3a3a3a" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <line x1="312" y1="424" x2="380" y2="424" stroke="#0063cb" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-link)"/>
+        <line x1="644" y1="172" x2="712" y2="172" stroke="#000091" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <line x1="644" y1="344" x2="712" y2="344" stroke="#3a3a3a" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="644" y1="424" x2="712" y2="424" stroke="#0063cb" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-link)"/>
+        <line x1="948" y1="156" x2="1016" y2="156" stroke="#000091" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <path d="M 948,196 H 972 Q 980,196 980,204 V 312 Q 980,320 988,320 H 1016" fill="none" stroke="#3a3a3a" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="948" y1="344" x2="1016" y2="344" stroke="#3a3a3a" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M 948,424 H 972 Q 980,424 980,416 V 376 Q 980,368 988,368 H 1016" fill="none" stroke="#3a3a3a" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="660" y="152" width="36" height="12" rx="2" fill="#ffffff"/>
+        <text x="678" y="161" fill="#000091" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PUSH</text>
+        <rect x="660" y="324" width="36" height="12" rx="2" fill="#ffffff"/>
+        <text x="678" y="333" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">LOKI</text>
+        <rect x="660" y="404" width="36" height="12" rx="2" fill="#ffffff"/>
+        <text x="678" y="413" fill="#0063cb" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">OTLP</text>
+        <rect x="956" y="136" width="48" height="12" rx="2" fill="#ffffff"/>
+        <text x="980" y="145" fill="#000091" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">RÈGLES</text>
+        <rect x="40" y="76" width="272" height="64" rx="6" fill="#ffffff"/>
+        <rect x="40" y="76" width="272" height="64" rx="6" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <rect x="48" y="82" width="28" height="12" rx="2" fill="transparent" stroke="rgba(22,22,22,0.35)" stroke-width="0.8"/>
+        <text x="62" y="91" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
+        <text x="176" y="112" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">API pods (:9109/metrics)</text>
+        <text x="176" y="128" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">HTTP/SSE · TTFT · SQL · IA</text>
+        <rect x="40" y="156" width="272" height="64" rx="6" fill="#ffffff"/>
+        <rect x="40" y="156" width="272" height="64" rx="6" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <rect x="48" y="162" width="28" height="12" rx="2" fill="transparent" stroke="rgba(22,22,22,0.35)" stroke-width="0.8"/>
+        <text x="62" y="171" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">EXP</text>
+        <text x="176" y="192" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">runtime &amp; rag-health (:9108)</text>
+        <text x="176" y="208" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">24h · corpus · évals · usage</text>
+        <rect x="40" y="236" width="272" height="64" rx="6" fill="#ffffff"/>
+        <rect x="40" y="236" width="272" height="64" rx="6" fill="rgba(22,22,22,0.03)" stroke="rgba(22,22,22,0.32)" stroke-width="1"/>
+        <rect x="48" y="242" width="32" height="12" rx="2" fill="transparent" stroke="rgba(22,22,22,0.25)" stroke-width="0.8"/>
+        <text x="64" y="251" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">EDGE</text>
+        <text x="176" y="272" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">edge-probe (Serverless)</text>
+        <text x="176" y="288" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">hors VPC · TLS 1m · SSE 15m</text>
+        <rect x="40" y="312" width="272" height="64" rx="6" fill="#ffffff"/>
+        <rect x="40" y="312" width="272" height="64" rx="6" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <rect x="48" y="318" width="32" height="12" rx="2" fill="transparent" stroke="rgba(22,22,22,0.35)" stroke-width="0.8"/>
+        <text x="64" y="327" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">LOGS</text>
+        <text x="176" y="348" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Logs pods K8s (3 ns)</text>
+        <text x="176" y="364" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">conv · api · ing · req_id</text>
+        <rect x="40" y="392" width="272" height="64" rx="6" fill="#ffffff"/>
+        <rect x="40" y="392" width="272" height="64" rx="6" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <rect x="48" y="398" width="32" height="12" rx="2" fill="transparent" stroke="rgba(22,22,22,0.35)" stroke-width="0.8"/>
+        <text x="64" y="407" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TRAC</text>
+        <text x="176" y="428" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Traces API (gateways/otlp)</text>
+        <text x="176" y="444" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">spans RAG · evidence &lt;= 16 Ko</text>
+        <rect x="380" y="108" width="264" height="128" rx="6" fill="#ffffff"/>
+        <rect x="380" y="108" width="264" height="128" rx="6" fill="rgba(0,0,145,0.05)" stroke="#000091" stroke-width="1"/>
+        <rect x="388" y="114" width="32" height="12" rx="2" fill="transparent" stroke="rgba(0,0,145,0.45)" stroke-width="0.8"/>
+        <text x="404" y="123" fill="#000091" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SCRP</text>
+        <text x="636" y="232" fill="rgba(0,0,145,0.10)" font-size="28" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">01</text>
+        <text x="512" y="168" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">prometheus.scrape</text>
+        <text x="512" y="184" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">30s API · 60s exporteurs &amp; edge</text>
+        <text x="512" y="198" fill="#555555" font-size="8.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">relabel env/cluster · Bearer</text>
+        <rect x="380" y="296" width="264" height="88" rx="6" fill="#ffffff"/>
+        <rect x="380" y="296" width="264" height="88" rx="6" fill="rgba(0,0,145,0.05)" stroke="rgba(0,0,145,0.55)" stroke-width="1" stroke-dasharray="4,3"/>
+        <rect x="388" y="302" width="28" height="12" rx="2" fill="transparent" stroke="rgba(0,0,145,0.45)" stroke-width="0.8"/>
+        <text x="402" y="311" fill="#000091" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">PII</text>
+        <text x="512" y="336" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">loki.process safe</text>
+        <text x="512" y="352" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">liste blanche 7 événements</text>
+        <text x="512" y="366" fill="#555555" font-size="8.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">drop hors grammaire · req_id</text>
+        <rect x="380" y="392" width="264" height="72" rx="6" fill="#ffffff"/>
+        <rect x="380" y="392" width="264" height="72" rx="6" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <rect x="388" y="398" width="32" height="12" rx="2" fill="transparent" stroke="rgba(22,22,22,0.35)" stroke-width="0.8"/>
+        <text x="404" y="407" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">OTLP</text>
+        <text x="512" y="432" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">otelcol.receiver (:4318)</text>
+        <text x="512" y="448" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">HTTP interne · batch export</text>
+        <rect x="712" y="116" width="236" height="112" rx="6" fill="#ffffff"/>
+        <rect x="712" y="116" width="236" height="112" rx="6" fill="rgba(22,22,22,0.05)" stroke="#3a3a3a" stroke-width="1"/>
+        <rect x="720" y="122" width="32" height="12" rx="2" fill="transparent" stroke="rgba(58,58,58,0.35)" stroke-width="0.8"/>
+        <text x="736" y="131" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TSDB</text>
+        <text x="830" y="168" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Mimir / Prometheus</text>
+        <text x="830" y="184" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">assistant-rh-ENV-metrics</text>
+        <text x="830" y="198" fill="#555555" font-size="8.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">31j · 12 règles managées</text>
+        <rect x="712" y="296" width="236" height="88" rx="6" fill="#ffffff"/>
+        <rect x="712" y="296" width="236" height="88" rx="6" fill="rgba(22,22,22,0.05)" stroke="#3a3a3a" stroke-width="1"/>
+        <rect x="720" y="302" width="28" height="12" rx="2" fill="transparent" stroke="rgba(58,58,58,0.35)" stroke-width="0.8"/>
+        <text x="734" y="311" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">LOG</text>
+        <text x="830" y="336" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Loki (kubernetes-logs)</text>
+        <text x="830" y="352" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">rétention 31j · compatible SCW</text>
+        <text x="830" y="366" fill="#555555" font-size="8.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">jointure texte request_id</text>
+        <rect x="712" y="392" width="236" height="72" rx="6" fill="#ffffff"/>
+        <rect x="712" y="392" width="236" height="72" rx="6" fill="rgba(22,22,22,0.05)" stroke="#3a3a3a" stroke-width="1"/>
+        <rect x="720" y="398" width="32" height="12" rx="2" fill="transparent" stroke="rgba(58,58,58,0.35)" stroke-width="0.8"/>
+        <text x="736" y="407" fill="#555555" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TRAC</text>
+        <text x="830" y="432" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Cockpit Tempo</text>
+        <text x="830" y="448" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">assistant-rh-ENV-traces</text>
+        <rect x="1016" y="96" width="264" height="120" rx="6" fill="#ffffff"/>
+        <rect x="1016" y="96" width="264" height="120" rx="6" fill="rgba(0,0,145,0.05)" stroke="rgba(0,0,145,0.55)" stroke-width="1" stroke-dasharray="4,3"/>
+        <rect x="1024" y="102" width="32" height="12" rx="2" fill="transparent" stroke="rgba(0,0,145,0.45)" stroke-width="0.8"/>
+        <text x="1040" y="111" fill="#000091" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ALRT</text>
+        <text x="1148" y="152" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Scaleway Alertmanager</text>
+        <text x="1148" y="168" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">singleton régional (staging)</text>
+        <text x="1148" y="182" fill="#555555" font-size="8.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">routes env=staging &amp; prod · mail</text>
+        <rect x="1016" y="268" width="264" height="168" rx="6" fill="#ffffff"/>
+        <rect x="1016" y="268" width="264" height="168" rx="6" fill="rgba(0,0,145,0.05)" stroke="#000091" stroke-width="1"/>
+        <rect x="1024" y="274" width="28" height="12" rx="2" fill="transparent" stroke="rgba(0,0,145,0.45)" stroke-width="0.8"/>
+        <text x="1038" y="283" fill="#000091" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">UI</text>
+        <text x="1272" y="432" fill="rgba(0,0,145,0.10)" font-size="28" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">02</text>
+        <text x="1148" y="348" fill="#161616" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">5 Dashboards Grafana</text>
+        <text x="1148" y="364" fill="#3a3a3a" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Runtime · RAG Health · Traces</text>
+        <text x="1148" y="378" fill="#555555" font-size="8.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Usage &amp; Feedback · Évals RAG</text>
+        <line x1="32" y1="516" x2="1288" y2="516" stroke="rgba(22,22,22,0.12)" stroke-width="0.8"/>
+        <text x="32" y="534" fill="#555555" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LÉGENDE</text>
+        <rect x="120" y="524" width="16" height="12" rx="3" fill="rgba(0,0,145,0.05)" stroke="#000091" stroke-width="1"/>
+        <text x="144" y="534" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Collecte / Dashboards</text>
+        <rect x="289" y="524" width="16" height="12" rx="3" fill="rgba(0,0,145,0.05)" stroke="rgba(0,0,145,0.55)" stroke-width="1" stroke-dasharray="3,2"/>
+        <text x="313" y="534" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Filtre PII / Alerting</text>
+        <rect x="458" y="524" width="16" height="12" rx="3" fill="#ffffff" stroke="#161616" stroke-width="1"/>
+        <text x="482" y="534" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Source / Pipeline</text>
+        <rect x="605" y="524" width="16" height="12" rx="3" fill="rgba(22,22,22,0.05)" stroke="#3a3a3a" stroke-width="1"/>
+        <text x="629" y="534" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Stockage Cockpit</text>
+        <line x1="746" y1="531" x2="766" y2="531" stroke="#000091" stroke-width="1.4"/>
+        <text x="770" y="534" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Flux principal</text>
+        <line x1="882" y1="531" x2="902" y2="531" stroke="#3a3a3a" stroke-width="1.4" stroke-dasharray="4,3"/>
+        <text x="906" y="534" fill="#3a3a3a" font-size="8" font-family="'Geist Mono', ui-monospace, monospace">Logs / OTLP</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

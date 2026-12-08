@@ -2,6 +2,7 @@
 
 Keep only canonical system references at this level:
 
+- [Architecture applicative](architecture/ARCHITECTURE.md)
 - [Pipeline RAG](PIPELINE.md)
 - [Schema database](DATABASE.md)
 
