@@ -1,6 +1,6 @@
 {
   "embeddings-job": "sha256:354c1acf09afca40d4f669ef18bfe5cb95230a556ba86f5163300e290f0c4599",
-  "feedback-grist-sync": "sha256:348f8ca55449ce3674b9ce65ce52a2d5e10a2380012c1264edbb87e8afbc4808",
+  "feedback-grist-sync": "sha256:61a52b2c6f37053f33347d9b718e58dcc86d1daf1b549d32168bc302b8007c15",
   "legifrance-bulk-dump": "sha256:c294223af104ca4de1a35cdf3b22bd81dc27928575f87431737b8aac44210420",
   "legifrance-ingestion": "sha256:165ceffca7559fa049f6ab133eb38e5422fb90fed99e963ed837da4a94aa5395",
   "legifrance-pipeline": "sha256:25bb2aff581a48d6d18bbe2fa2096794e3854edcac5782143817841a0b35c8a9",
