@@ -1,5 +1,6 @@
 """PostgreSQL adapter for admin reporting settings and unified question+feedback export."""
 
+import json
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -35,7 +36,7 @@ SELECT
     ) AS theme,
     COALESCE(r.rag_version, '') AS rag_version,
     COALESCE(r.chunk_selection_mode, '') AS chunk_selection_mode,
-    COALESCE(r.dist_after_rerank, r.retrieved) AS dist_after_rerank,
+    COALESCE(CAST(r.dist_after_rerank AS TEXT), CAST(r.retrieved AS TEXT)) AS dist_after_rerank,
     r.total_time_ms,
     f.id AS feedback_id,
     f.ts AS feedback_ts,
@@ -58,6 +59,18 @@ LEFT JOIN LATERAL (
     LIMIT 1
 ) f ON TRUE
 """
+
+
+def _parse_json_or_text(value: object) -> object:
+    if isinstance(value, str):
+        text = value.strip()
+        if text:
+            try:
+                return json.loads(text)
+            except json.JSONDecodeError:
+                return value
+        return None
+    return value
 
 
 def _naive_utc(value: datetime) -> datetime:
@@ -143,7 +156,7 @@ class ReportingStore(ReportingStorePort):
                 theme=row["theme"],
                 rag_version=row["rag_version"],
                 chunk_selection_mode=row["chunk_selection_mode"],
-                dist_after_rerank=freeze_json(row["dist_after_rerank"]),
+                dist_after_rerank=freeze_json(_parse_json_or_text(row["dist_after_rerank"])),
                 total_time_ms=row["total_time_ms"],
                 feedback_id=row["feedback_id"],
                 feedback_ts=aware(row["feedback_ts"]),

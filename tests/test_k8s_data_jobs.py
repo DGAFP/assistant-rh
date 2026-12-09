@@ -203,8 +203,19 @@ def test_r2_and_wipe_guardrails() -> None:
 
 
 def test_feedback_grist_sync_dry_run_runs_on_apps_pool_without_confirm_prod() -> None:
-    # Placeholder GRIST_FEEDBACK_DOC_ID in manifest must be rejected unless --grist-doc-id is passed.
-    missing_doc = _parse(["run", "--source", "feedback-grist-sync", "--mode", "apply", "--grist-dry-run"])
+    # Placeholder GRIST_FEEDBACK_DOC_ID must be rejected.
+    missing_doc = _parse(
+        [
+            "run",
+            "--source",
+            "feedback-grist-sync",
+            "--mode",
+            "apply",
+            "--grist-dry-run",
+            "--grist-doc-id",
+            "REPLACE_WITH_GRIST_DOC_ID",
+        ]
+    )
     with pytest.raises(ValueError, match="GRIST_FEEDBACK_DOC_ID"):
         k8s_data_jobs.build_job_manifest(missing_doc, digests=FAKE_DIGESTS, now=NOW)
 

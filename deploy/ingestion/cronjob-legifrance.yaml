@@ -52,7 +52,7 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: medallion
-              image: rg.fr-par.scw.cloud/assistant-rh-production/legifrance-pipeline@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              image: rg.fr-par.scw.cloud/assistant-rh-production/legifrance-pipeline@sha256:25bb2aff581a48d6d18bbe2fa2096794e3854edcac5782143817841a0b35c8a9
               command:
                 - data-ingestion
                 - legifrance
@@ -92,7 +92,7 @@ spec:
                 - name: scratch-tmp
                   mountPath: /tmp
             - name: ingest
-              image: rg.fr-par.scw.cloud/assistant-rh-production/legifrance-ingestion@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              image: rg.fr-par.scw.cloud/assistant-rh-production/legifrance-ingestion@sha256:165ceffca7559fa049f6ab133eb38e5422fb90fed99e963ed837da4a94aa5395
               command:
                 - data-ingestion
                 - legifrance
@@ -131,7 +131,7 @@ spec:
                 - name: scratch-tmp
                   mountPath: /tmp
             - name: embeddings
-              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:354c1acf09afca40d4f669ef18bfe5cb95230a556ba86f5163300e290f0c4599
               command:
                 - data-ingestion
                 - embeddings
@@ -165,7 +165,7 @@ spec:
                 - name: scratch-tmp
                   mountPath: /tmp
             - name: quality-gates
-              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:354c1acf09afca40d4f669ef18bfe5cb95230a556ba86f5163300e290f0c4599
               command:
                 - data-ingestion
                 - quality
@@ -203,7 +203,7 @@ spec:
                   mountPath: /tmp
           containers:
             - name: embedding-coverage-gate
-              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:354c1acf09afca40d4f669ef18bfe5cb95230a556ba86f5163300e290f0c4599
               command:
                 - data-ingestion
                 - embeddings
