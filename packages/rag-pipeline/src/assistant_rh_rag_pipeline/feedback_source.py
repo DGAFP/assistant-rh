@@ -34,7 +34,7 @@ SELECT
     {_THEME_FALLBACK_SQL} AS theme,
     r.user_group,
     r.selected_ministry,
-    COALESCE(r.dist_after_rerank, r.retrieved) AS dist_after_rerank,
+    COALESCE(CAST(r.dist_after_rerank AS TEXT), CAST(r.retrieved AS TEXT)) AS dist_after_rerank,
     r.rag_version,
     r.chunk_selection_mode,
     r.total_time_ms
@@ -55,7 +55,7 @@ SELECT
     {_THEME_FALLBACK_SQL} AS theme,
     r.rag_version,
     r.chunk_selection_mode,
-    COALESCE(r.dist_after_rerank, r.retrieved) AS dist_after_rerank,
+    COALESCE(CAST(r.dist_after_rerank AS TEXT), CAST(r.retrieved AS TEXT)) AS dist_after_rerank,
     r.total_time_ms,
     f.id AS feedback_id,
     f.ts AS feedback_ts,

@@ -52,7 +52,7 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: medallion-ingest
-              image: rg.fr-par.scw.cloud/assistant-rh-production/pdf-sources-pipeline@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              image: rg.fr-par.scw.cloud/assistant-rh-production/pdf-sources-pipeline@sha256:f5f04adf6578c94acdb3d252dfeb9519662992d2bbf235b7e31a72df16c393c4
               command:
                 - data-ingestion
                 - masa
@@ -88,7 +88,7 @@ spec:
                 - name: scratch-tmp
                   mountPath: /tmp
             - name: embeddings
-              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:354c1acf09afca40d4f669ef18bfe5cb95230a556ba86f5163300e290f0c4599
               command:
                 - data-ingestion
                 - embeddings
@@ -123,7 +123,7 @@ spec:
                   mountPath: /tmp
           containers:
             - name: embedding-coverage-gate
-              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:354c1acf09afca40d4f669ef18bfe5cb95230a556ba86f5163300e290f0c4599
               command:
                 - data-ingestion
                 - embeddings

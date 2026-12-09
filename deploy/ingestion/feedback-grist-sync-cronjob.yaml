@@ -47,7 +47,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: sync
-              image: rg.fr-par.scw.cloud/assistant-rh-production/feedback-grist-sync@sha256:0000000000000000000000000000000000000000000000000000000000000000
+              image: rg.fr-par.scw.cloud/assistant-rh-production/feedback-grist-sync@sha256:348f8ca55449ce3674b9ce65ce52a2d5e10a2380012c1264edbb87e8afbc4808
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -66,7 +66,7 @@ spec:
                 - name: GRIST_API_BASE_URL
                   value: https://grist.numerique.gouv.fr
                 - name: GRIST_FEEDBACK_DOC_ID
-                  value: REPLACE_WITH_GRIST_DOC_ID
+                  value: kXBfMxpf8yf9
                 - name: GRIST_FEEDBACK_TABLE_ID
                   value: Feedbacks
                 - name: GRIST_QUESTIONS_TABLE_ID
@@ -74,7 +74,7 @@ spec:
                 - name: GRIST_QUESTIONS_WINDOW_HOURS
                   value: "48"
                 - name: GRIST_FEEDBACK_SINCE
-                  value: "2026-12-01"
+                  value: "2026-08-21T00:00:00+02:00"
               envFrom:
                 - secretRef:
                     name: feedback-grist-runtime
