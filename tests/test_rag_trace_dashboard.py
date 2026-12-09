@@ -113,7 +113,9 @@ def test_evidence_table_keeps_each_stage_and_attempt_of_the_selected_trace() -> 
     target = panel["targets"][0]
     assert target["tableType"] == "spans"
     assert target["spss"] >= 12  # Includes both initial retrieval and selector retry.
-    assert 'span.rag.trace_id = "$trace_id"' in target["query"]
+    # Tempo strips leading zeros from traceID in search results, so Panel 8 must
+    # filter on Tempo's native trace:id intrinsic rather than exact 32-char span.rag.trace_id.
+    assert 'trace:id = "$trace_id"' in target["query"]
     for attribute in ("rag.stage", "rag.attempt_name", "rag.evidence", "rag.evidence.truncated", "rag.selection.reason"):
         assert f"span.{attribute}" in target["query"]
     assert all(transform["id"] != "reduce" for transform in panel["transformations"])
@@ -142,4 +144,4 @@ def test_traceql_panels_filter_by_turn_and_trace() -> None:
 
     assert traceql_queries
     assert all("span.rag.turn_id" in query for query in traceql_queries)
-    assert all("span.rag.trace_id" in query for query in traceql_queries)
+    assert all("span.rag.trace_id" in query or "trace:id" in query for query in traceql_queries)

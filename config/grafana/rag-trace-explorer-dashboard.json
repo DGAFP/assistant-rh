@@ -134,7 +134,7 @@
         {
           "refId": "A",
           "queryType": "traceql",
-          "query": "{ resource.service.name = \"assistant-rh\" && span.rag.trace_id = \"$trace_id\" && span.rag.turn_id =~ \"$turn_id\" && span.rag.stage =~ \"$stage\" && span.rag.status =~ \"$status\" } | select(span.rag.stage, span.rag.attempt_name, span.rag.status, span.rag.evidence, span.rag.evidence.total, span.rag.evidence.shown, span.rag.evidence.truncated, span.rag.selection.reason, span.output.value)",
+          "query": "{ resource.service.name = \"assistant-rh\" && trace:id = \"$trace_id\" && span.rag.turn_id =~ \"$turn_id\" && span.rag.stage =~ \"$stage\" && span.rag.status =~ \"$status\" } | select(span.rag.stage, span.rag.attempt_name, span.rag.status, span.rag.evidence, span.rag.evidence.total, span.rag.evidence.shown, span.rag.evidence.truncated, span.rag.selection.reason, span.output.value)",
           "tableType": "spans",
           "limit": 1,
           "spss": 100
