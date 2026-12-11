@@ -373,3 +373,48 @@ def test_questions_mapping_and_sync_include_runs_without_feedback(monkeypatch):
 
     with pytest.raises(FeedbackGristError, match="distinct"):
         FeedbackGristConfig("https://grist.example.test", "doc-id", "Feedbacks", "secret-key", questions_table_id="Feedbacks")
+
+
+@pytest.mark.parametrize(
+    ("column_type", "expected", "empty"),
+    [
+        ("Text", "2026-11-30T22:15:30.125000+00:00", ""),
+        ("Date", pd.Timestamp("2026-11-30T00:00:00Z").timestamp(), None),
+        ("DateTime:Europe/Paris", pd.Timestamp("2026-11-30T22:15:30.125Z").timestamp(), None),
+    ],
+)
+def test_questions_export_uses_the_existing_grist_timestamp_type(grist, column_type, expected, empty):
+    server, client = grist
+    server.tables["Questions"] = question_columns()
+    timestamp_column = next(column for column in server.tables["Questions"] if column["id"] == "question_ts")
+    timestamp_column["fields"]["type"] = column_type
+    questions = pd.DataFrame([
+        {"turn_id": "timed", "ts": pd.Timestamp("2026-12-01T00:15:30.125+02:00"), "feedback_ts": pd.Timestamp("2026-12-01T01:00Z")},
+        {"turn_id": "undated", "ts": pd.NaT},
+    ])
+    records = build_question_records(questions, "production")
+    original_records = deepcopy(records)
+    for _ in range(2):
+        result = client.sync_records(records, table_id="Questions", expected_columns=question_columns(), batch_size=1)
+        assert result.error is None and result.synced == 2
+    rows = server.rows_by_table["Questions"]
+    assert len(rows) == 2
+    assert rows[("production", "timed")]["question_ts"] == expected
+    assert rows[("production", "timed")]["feedback_ts"] == "2026-12-01T01:00:00+00:00"
+    assert rows[("production", "undated")]["question_ts"] == empty
+    assert records == original_records
+    assert timestamp_column["fields"]["type"] == column_type
+    assert {method for method, _, _ in server.calls} == {"GET", "PUT"}
+
+
+@pytest.mark.parametrize(
+    ("column_id", "change"),
+    [("question_ts", {"type": "Numeric"}), ("question_ts", {"type": "Date", "isFormula": True}), ("feedback_ts", {"type": "Date"})],
+)
+def test_questions_other_incompatible_schema_is_still_rejected(grist, column_id, change):
+    server, client = grist
+    server.tables["Questions"] = question_columns()
+    next(column for column in server.tables["Questions"] if column["id"] == column_id)["fields"].update(change)
+    result = client.sync_questions(pd.DataFrame([{"turn_id": "timed"}]), "production", table_id="Questions")
+    assert result.synced == 0 and column_id in result.error
+    assert server.put_count == 0

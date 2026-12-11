@@ -9,6 +9,7 @@ Ce répertoire regroupe les manifests GitOps (Kustomize / Flux) de l'issue `#674
    - Utilise uniquement le rôle PostgreSQL `assistant_rh_observability` (lecture seule, `PGSSLMODE=verify-ca`).
 2. **`feedback-grist-sync`** (`CronJob` `*/15 * * * *`, `Europe/Paris`, [feedback-grist-sync-cronjob.yaml](feedback-grist-sync-cronjob.yaml)) :
    - Synchronise vers Grist `Feedbacks` (sans jamais écraser `hors_champs`, `missing_document`, `traite`) et `Questions` (fenêtre glissante `GRIST_QUESTIONS_WINDOW_HOURS=48`, pilotable via `public.reporting_settings` depuis l'admin Django Conversations).
+   - `Questions.question_ts` accepte `Text` (ISO UTC), `Date` (jour UTC) ou `DateTime` (horodatage complet). Le job utilise le type configuré dans Grist.
 
 ## 2. Pipelines d'ingestion data quotidiens (pool dédié `ingestion`, `PRO2-XS` `0 -> 2`, `50 Go`)
 

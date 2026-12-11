@@ -266,6 +266,15 @@ def build_question_records(questions: pd.DataFrame, environment: str) -> list[di
     )
 
 
+def _grist_question_timestamp(value: str, column_type: str) -> float | None:
+    if not value:
+        return None
+    instant = pd.Timestamp(value)
+    if column_type == "Date":
+        instant = instant.normalize()
+    return instant.timestamp()
+
+
 @dataclass(frozen=True)
 class FeedbackSyncResult:
     total: int
@@ -300,8 +309,8 @@ class FeedbackGristClient:
         except ValueError:
             raise FeedbackGristError("Réponse Grist invalide. Relancez la synchronisation.") from None
 
-    def ensure_table(self, table_id: str | None = None, expected_columns: list[dict[str, Any]] | None = None) -> None:
-        """Create the dedicated table once; fail closed on incompatible schemas."""
+    def ensure_table(self, table_id: str | None = None, expected_columns: list[dict[str, Any]] | None = None) -> dict[str, str]:
+        """Create the dedicated table once and return its validated column types."""
         target_table = table_id or self.config.table_id
         schema_columns = feedback_columns() if expected_columns is None else expected_columns
         payload = self._request("GET", "tables")
@@ -317,10 +326,21 @@ class FeedbackGristClient:
         if not isinstance(columns, list) or any(not isinstance(col, dict) or not isinstance(col.get("fields"), dict) for col in columns):
             raise FeedbackGristError("Réponse Grist invalide : colonnes absentes ou malformées.")
         actual = {column.get("id"): column["fields"] for column in columns}
+        column_types: dict[str, str] = {}
         for expected in schema_columns:
-            column = actual.get(expected["id"], {})
-            if column.get("type") != expected["fields"]["type"] or column.get("isFormula") is not False or column.get("formula"):
-                raise FeedbackGristError(f"Colonne Grist incompatible : {expected['id']}. Type attendu : {expected['fields']['type']}, sans formule.")
+            column_id = expected["id"]
+            expected_type = expected["fields"]["type"]
+            column = actual.get(column_id, {})
+            actual_type = column.get("type")
+            accepts_date = column_id == "question_ts" and expected_type == "Text"
+            compatible_date = accepts_date and isinstance(actual_type, str) and (
+                actual_type == "Date" or actual_type.partition(":")[0] == "DateTime"
+            )
+            if (actual_type != expected_type and not compatible_date) or column.get("isFormula") is not False or column.get("formula"):
+                accepted_types = "Text, Date ou DateTime" if accepts_date else expected_type
+                raise FeedbackGristError(f"Colonne Grist incompatible : {column_id}. Type attendu : {accepted_types}, sans formule.")
+            column_types[column_id] = actual_type
+        return column_types
 
     def sync_records(
         self,
@@ -336,9 +356,22 @@ class FeedbackGristClient:
             return FeedbackSyncResult(total=0, synced=0)
         synced = 0
         try:
-            self.ensure_table(table_id, expected_columns)
+            column_types = self.ensure_table(table_id, expected_columns)
+            question_ts_type = column_types.get("question_ts", "Text")
             for start in range(0, len(records), batch_size):
                 batch = records[start : start + batch_size]
+                if question_ts_type != "Text":
+                    # Grist expects epoch seconds for native dates with noparse enabled.
+                    batch = [
+                        {
+                            **record,
+                            "fields": {
+                                **record["fields"],
+                                "question_ts": _grist_question_timestamp(record["fields"]["question_ts"], question_ts_type),
+                            },
+                        }
+                        for record in batch
+                    ]
                 self._request(
                     "PUT",
                     f"tables/{table_id}/records",
