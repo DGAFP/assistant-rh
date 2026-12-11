@@ -96,9 +96,11 @@ class LegifranceGoldBuilder:
         context = str(metadata.get("full_sections_title") or metadata.get("section_parent_titre") or "").strip()
         category = str(metadata.get("category") or "").upper()
         status = str(metadata.get("status") or "").strip()
+        number = metadata.get("num_article")
         if context:
             parts.append(context if category in {"", "CODE", "DECRET"} else f"Contexte: {context}")
-        parts.append(f"Article {metadata.get('num_article') or document.get('short_id')}")
+        if number:
+            parts.append(f"Article {number}")
         if category != "CODE" and not context and status:
             parts.append(f"Statut: {status}")
         header = "\n".join(part for part in parts if part).strip()
@@ -270,7 +272,7 @@ class LegifranceGoldBuilder:
                         "chunk_text": chunk_text,
                         "title": document.get("title") or document.get("full_title") or "",
                         "full_title": document.get("full_title") or document.get("title") or "",
-                        "number": metadata.get("num_article") or short_id,
+                        "number": metadata.get("num_article"),
                         "category": metadata.get("category") or "",
                         "url": display_url,
                         "cid": article_id,

@@ -7,6 +7,8 @@ import pytest
 from assistant_rh_data_engineering.legifrance import LegifrancePipeline, LegifrancePipelineConfig
 from assistant_rh_data_engineering.legifrance.config import LakePaths
 from assistant_rh_data_engineering.legifrance.db import LegifranceDbWriter
+from assistant_rh_data_engineering.legifrance.live import LegifranceLiveMaterializer
+from assistant_rh_data_engineering.legifrance.piste import CodeArticle
 
 
 def make_pipeline(tmp_path: Path) -> LegifrancePipeline:
@@ -75,6 +77,57 @@ def test_local_raw_pipeline_projects_articles_to_dgafp_and_legacy_texts_to_legif
     assert len(modern_rows) >= 1
     assert legacy_rows[0]["chunk_id"] == "LEGIARTI000050546231_0"
     assert all(row.get("number") is None for row in modern_rows)
+
+
+def test_unnumbered_piste_articles_are_indexed_and_replayed_by_cid(tmp_path: Path) -> None:
+    pipeline = make_pipeline(tmp_path)
+    materializer = LegifranceLiveMaterializer(pipeline)
+    cases = (
+        ("LEGIARTI000051961573", "LEGIARTI000051961573", "CODE", "Chapitre II", "Livre III > Chapitre II"),
+        ("LEGIARTI000051963140", "LEGIARTI000051963140", "CODE", "Chapitre III", "Livre III > Chapitre III"),
+        ("LEGIARTI000053335257", "JORFARTI000045843391", "ARRETE", "Annexe", "Annexe"),
+    )
+    live_documents = {}
+    for version_id, cid, nature, heading, path in cases:
+        title = "Code général de la fonction publique" if nature == "CODE" else "Arrêté du 30 mai 2022"
+        body = "Le présent chapitre ne comprend pas de dispositions réglementaires." if nature == "CODE" else "Garanties du contrat collectif."
+        response = {
+            "article": {
+                "id": version_id,
+                "cid": cid,
+                "num": None,
+                "etat": "VIGUEUR",
+                "texte": body,
+                "sectionParentTitre": heading,
+                "fullSectionsTitre": path,
+                "textTitles": [{"titre": title, "nature": nature}],
+            }
+        }
+        bundle = materializer.materialize(CodeArticle(cid=cid, etat="VIGUEUR", num=None, version_id=version_id), response)
+        live_documents[cid] = bundle.document["doc_id"]
+        chunk = bundle.chunks[0]
+        route = "codes" if nature == "CODE" else "loda"
+        assert bundle.document["metadata"]["num_article"] is None
+        assert bundle.document["metadata"]["num_norm"] is None
+        assert bundle.sections[0]["heading"] == heading
+        assert bundle.sections[0]["heading_path"] == path
+        assert chunk["chunk_id"] == f"{cid}_0"
+        assert chunk["url"] == f"https://www.legifrance.gouv.fr/{route}/article_lc/{version_id}"
+        assert chunk["text"] == body
+        assert chunk["number"] is None
+        assert chunk["chunk_text"].count(path) == 1
+        assert bundle.document["doc_markdown"].count(path) == 1
+        assert "Article " not in chunk["chunk_text"]
+        assert "Article " not in bundle.document["doc_markdown"]
+
+    silver_bundles = pipeline.run_silver(pipeline.run_bronze())
+    gold_bundles = pipeline.run_gold(silver_bundles)
+    legacy_rows = LegifranceDbWriter.project_legacy_chunks([chunk for bundle in gold_bundles for chunk in bundle.chunks])
+
+    assert len(set(live_documents.values())) == 3
+    assert {bundle.document["short_id"]: bundle.document["doc_id"] for bundle in silver_bundles} == live_documents
+    assert {row["chunk_id"] for row in legacy_rows} == {f"{cid}_0" for cid in live_documents}
+    assert all(row["number"] is None for row in legacy_rows)
 
 
 def test_local_raw_pipeline_loads_articles_from_xml_dump(tmp_path: Path) -> None:
