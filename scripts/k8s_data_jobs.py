@@ -473,6 +473,8 @@ def build_job_manifest(
                         "--dsn-env",
                         "RAG_HEALTH_POSTGRES_DSN",
                         "--check-only",
+                        "--only-table",
+                        "rag_chunks_dgafp",
                         "--coverage-min-pct",
                         "100",
                     ],

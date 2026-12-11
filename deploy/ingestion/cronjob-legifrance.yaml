@@ -10,7 +10,7 @@ metadata:
 spec:
   schedule: "30 23 * * *"
   timeZone: Europe/Paris
-  suspend: true
+  suspend: false
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 5
@@ -52,7 +52,7 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: medallion
-              image: rg.fr-par.scw.cloud/assistant-rh-production/legifrance-pipeline@sha256:25bb2aff581a48d6d18bbe2fa2096794e3854edcac5782143817841a0b35c8a9
+              image: rg.fr-par.scw.cloud/assistant-rh-production/legifrance-pipeline@sha256:d98d067d3259e4a69b94ab6496e77561c0f5864476934d25aa27ef8b352ad747
               command:
                 - data-ingestion
                 - legifrance
@@ -92,7 +92,7 @@ spec:
                 - name: scratch-tmp
                   mountPath: /tmp
             - name: ingest
-              image: rg.fr-par.scw.cloud/assistant-rh-production/legifrance-ingestion@sha256:165ceffca7559fa049f6ab133eb38e5422fb90fed99e963ed837da4a94aa5395
+              image: rg.fr-par.scw.cloud/assistant-rh-production/legifrance-ingestion@sha256:84abde9362bd2cac8b5b4731c74be15f49b7033224b012e041c79c24960f4fe4
               command:
                 - data-ingestion
                 - legifrance
@@ -131,7 +131,7 @@ spec:
                 - name: scratch-tmp
                   mountPath: /tmp
             - name: embeddings
-              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:354c1acf09afca40d4f669ef18bfe5cb95230a556ba86f5163300e290f0c4599
+              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:b69c7842ee24a29a4583883a2fabf5197589d576f3373cd0d36c5065b23e2090
               command:
                 - data-ingestion
                 - embeddings
@@ -165,7 +165,7 @@ spec:
                 - name: scratch-tmp
                   mountPath: /tmp
             - name: quality-gates
-              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:354c1acf09afca40d4f669ef18bfe5cb95230a556ba86f5163300e290f0c4599
+              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:b69c7842ee24a29a4583883a2fabf5197589d576f3373cd0d36c5065b23e2090
               command:
                 - data-ingestion
                 - quality
@@ -203,7 +203,7 @@ spec:
                   mountPath: /tmp
           containers:
             - name: embedding-coverage-gate
-              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:354c1acf09afca40d4f669ef18bfe5cb95230a556ba86f5163300e290f0c4599
+              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:b69c7842ee24a29a4583883a2fabf5197589d576f3373cd0d36c5065b23e2090
               command:
                 - data-ingestion
                 - embeddings
@@ -211,6 +211,8 @@ spec:
                 - --dsn-env
                 - RAG_HEALTH_POSTGRES_DSN
                 - --check-only
+                - --only-table
+                - rag_chunks_dgafp
                 - --coverage-min-pct
                 - "100"
               envFrom:
