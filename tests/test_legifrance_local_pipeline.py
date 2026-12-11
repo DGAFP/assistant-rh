@@ -84,7 +84,7 @@ def test_unnumbered_piste_articles_are_indexed_and_replayed_by_cid(tmp_path: Pat
     materializer = LegifranceLiveMaterializer(pipeline)
     cases = (
         ("LEGIARTI000051961573", "LEGIARTI000051961573", "CODE", "Chapitre II", "Livre III > Chapitre II"),
-        ("LEGIARTI000051963140", "LEGIARTI000051963140", "CODE", "Chapitre III", "Livre III > Chapitre III"),
+        ("LEGIARTI000051963140", "LEGIARTI000051963140", "CODE", "Chapitre II", "Livre III > Chapitre II"),
         ("LEGIARTI000053335257", "JORFARTI000045843391", "ARRETE", "Annexe", "Annexe"),
     )
     live_documents = {}
@@ -123,9 +123,12 @@ def test_unnumbered_piste_articles_are_indexed_and_replayed_by_cid(tmp_path: Pat
     silver_bundles = pipeline.run_silver(pipeline.run_bronze())
     gold_bundles = pipeline.run_gold(silver_bundles)
     legacy_rows = LegifranceDbWriter.project_legacy_chunks([chunk for bundle in gold_bundles for chunk in bundle.chunks])
+    documents = [bundle.document for bundle in silver_bundles]
 
     assert len(set(live_documents.values())) == 3
-    assert {bundle.document["short_id"]: bundle.document["doc_id"] for bundle in silver_bundles} == live_documents
+    assert {document["short_id"]: document["doc_id"] for document in documents} == live_documents
+    assert len({document["doc_text_hash"] for document in documents}) == 2
+    assert len({document["checksum"] for document in documents}) == 3
     assert {row["chunk_id"] for row in legacy_rows} == {f"{cid}_0" for cid in live_documents}
     assert all(row["number"] is None for row in legacy_rows)
 

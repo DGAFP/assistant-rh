@@ -112,7 +112,10 @@ class LegifranceSilverBuilder:
             markdown_parts.append(f"## {heading}")
         markdown_parts.append(body)
         doc_markdown = "\n\n".join(part for part in markdown_parts if part)
-        checksum = sha256_text(doc_markdown)
+        doc_text_hash = sha256_text(doc_markdown)
+        # Deux entrées non numérotées peuvent partager titre et contenu. La
+        # contrainte (source, checksum) doit permettre de stocker les deux CID.
+        checksum = doc_text_hash if num_article else sha256_text(f"{asset.short_id}\n{doc_markdown}")
         created_at = utc_now_iso()
         doc_id = stable_uuid_from_parts(
             LEGIFRANCE_NAMESPACE,
@@ -176,7 +179,7 @@ class LegifranceSilverBuilder:
             "quality_flags": {"source_format": "bulk/xml" if parse_model == "legifrance_bulk_xml" else "raw/json", "official_feed": True},
             "doc_markdown": doc_markdown,
             "doc_markdown_raw": doc_markdown,
-            "doc_text_hash": checksum,
+            "doc_text_hash": doc_text_hash,
             "token_count": self._token_count(doc_markdown),
             "char_count": len(doc_markdown),
             "line_count": doc_markdown.count("\n") + 1 if doc_markdown else 0,
@@ -204,7 +207,7 @@ class LegifranceSilverBuilder:
                 "token_count": self._token_count(body),
                 "char_count": len(body),
                 "text_hash": sha256_text(body),
-                "doc_text_hash": checksum,
+                "doc_text_hash": doc_text_hash,
                 "is_indexable": True,
             }
         ]
