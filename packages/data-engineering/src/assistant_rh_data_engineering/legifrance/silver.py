@@ -95,23 +95,33 @@ class LegifranceSilverBuilder:
 
     def _build_article_bundle(self, asset: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         payload = asset.payload
-        num_article = str(payload["num_article"]).strip()
-        full_title = str(payload.get("full_title") or payload.get("title") or f"Article {num_article}").strip()
+        num_article = str(payload.get("num_article") or "").strip() or None
+        article_heading = f"Article {num_article}" if num_article else None
+        full_title = str(payload.get("full_title") or payload.get("title") or article_heading or asset.short_id).strip()
         subtitles = str(payload.get("full_sections_title") or payload.get("subtitles") or "").strip()
+        heading = article_heading or str(payload.get("section_parent_titre") or subtitles or full_title).strip()
+        heading_path = subtitles or heading
         body = str(payload.get("text") or "").strip()
         markdown_parts = [f"# {full_title}"]
         if subtitles:
             markdown_parts.append(subtitles)
-        markdown_parts.append(f"## Article {num_article}")
+        if article_heading:
+            markdown_parts.append(f"## {article_heading}")
+            heading_path = f"{subtitles} > {heading}".strip(" >") if subtitles else heading
+        elif not subtitles and heading != full_title:
+            markdown_parts.append(f"## {heading}")
         markdown_parts.append(body)
         doc_markdown = "\n\n".join(part for part in markdown_parts if part)
-        checksum = sha256_text(doc_markdown)
+        doc_text_hash = sha256_text(doc_markdown)
+        # Deux entrées non numérotées peuvent partager titre et contenu. La
+        # contrainte (source, checksum) doit permettre de stocker les deux CID.
+        checksum = doc_text_hash if num_article else sha256_text(f"{asset.short_id}\n{doc_markdown}")
         created_at = utc_now_iso()
         doc_id = stable_uuid_from_parts(
             LEGIFRANCE_NAMESPACE,
             "article",
             payload.get("cid") or payload.get("article_id"),
-            num_article,
+            num_article or "",
             payload.get("source_url") or "",
         )
         section_id = stable_uuid_from_parts(LEGIFRANCE_NAMESPACE, doc_id, "section", 0)
@@ -169,7 +179,7 @@ class LegifranceSilverBuilder:
             "quality_flags": {"source_format": "bulk/xml" if parse_model == "legifrance_bulk_xml" else "raw/json", "official_feed": True},
             "doc_markdown": doc_markdown,
             "doc_markdown_raw": doc_markdown,
-            "doc_text_hash": checksum,
+            "doc_text_hash": doc_text_hash,
             "token_count": self._token_count(doc_markdown),
             "char_count": len(doc_markdown),
             "line_count": doc_markdown.count("\n") + 1 if doc_markdown else 0,
@@ -179,13 +189,12 @@ class LegifranceSilverBuilder:
             "created_at": created_at,
             "updated_at": created_at,
         }
-        heading = f"Article {num_article}"
         sections = [
             {
                 "section_id": section_id,
                 "doc_id": doc_id,
                 "heading": heading,
-                "heading_path": f"{subtitles} > {heading}".strip(" >") if subtitles else heading,
+                "heading_path": heading_path,
                 "section_markdown": body,
                 "markdown_content": body,
                 "section_index": 0,
@@ -198,7 +207,7 @@ class LegifranceSilverBuilder:
                 "token_count": self._token_count(body),
                 "char_count": len(body),
                 "text_hash": sha256_text(body),
-                "doc_text_hash": checksum,
+                "doc_text_hash": doc_text_hash,
                 "is_indexable": True,
             }
         ]

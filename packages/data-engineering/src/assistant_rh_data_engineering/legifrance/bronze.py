@@ -87,11 +87,10 @@ class LegifranceBronzeBuilder:
     def _normalize_article_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
         article_id = clean_nullable(payload.get("article_id")) or clean_nullable(payload.get("cid"))
         num_article = clean_nullable(payload.get("num_article")) or clean_nullable(payload.get("number"))
+        num_article = str(num_article).strip() if num_article else None
         text = str(payload.get("text") or "").strip()
         if not article_id:
             raise RuntimeError("Article Légifrance sans article_id/cid dans le bronze raw.")
-        if not num_article:
-            raise RuntimeError(f"Article Légifrance sans num_article pour {article_id}.")
         if not text:
             raise RuntimeError(f"Article Légifrance sans texte pour {article_id}.")
 
@@ -120,8 +119,8 @@ class LegifranceBronzeBuilder:
             "article_id": article_id,
             "version_id": clean_nullable(payload.get("version_id")) or article_id,
             "cid": chronical_id,
-            "num_article": str(num_article).strip(),
-            "num_norm": normalize_article_number(str(num_article)),
+            "num_article": num_article,
+            "num_norm": normalize_article_number(num_article) if num_article else None,
             "title": title,
             "full_title": full_title,
             "subtitles": subtitles,
