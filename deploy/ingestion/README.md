@@ -23,7 +23,7 @@ Les 6 `CronJob`s delta exécutent chaque chaîne séquentiellement via `initCont
 | `data-pdf-matte-delta` | `03:30` | `matte medallion --ingest` → `embeddings matte` → `embeddings matte --check-only` (RO) | [cronjob-pdf-matte.yaml](cronjob-pdf-matte.yaml) |
 | `data-pdf-mso-delta` | `03:45` | `mso medallion --ingest` → `embeddings mso` → `embeddings mso --check-only` (RO) | [cronjob-pdf-mso.yaml](cronjob-pdf-mso.yaml) |
 
-Tous les 6 `CronJob`s sont versionnés avec `suspend: true` jusqu'à la bascule finale (Lot 5).
+Les six `CronJob`s sont actifs en production (`suspend: false`). Le contrôle de couverture Légifrance cible `rag_chunks_dgafp`, la table d’articles alimentée par le delta.
 
 ## 3. Procédure de mise en service (Lots 1 à 5)
 
@@ -65,6 +65,6 @@ Tous les 6 `CronJob`s sont versionnés avec `suspend: true` jusqu'à la bascule 
    python3 scripts/k8s_data_jobs.py run --source quality-gates --mode apply --wait
    ```
 6. **Cutover (Lot 5, après bascule DNS `assistant-rh.beta.gouv.fr`)** :
-   - Passer `suspend: false` sur les 6 `CronJob`s data dans `deploy/ingestion/cronjob-*.yaml` et activer les alertes Cockpit avec `monitoring/alerts.py --env production --include-api --include-ingestion ...`.
+   - Vérifier que les six `CronJob`s data sont actifs et que leurs exécutions remontent dans Cockpit. Pour gérer les alertes, utiliser `monitoring/alerts.py --env production --include-api --include-ingestion ...`.
    - Couper `DATA_PROD_CRON_ENABLED` sur les anciens Serverless Jobs, désactiver `assistant-rh-feedback-grist-production` et stopper `assistant-rh-rag-health-prod`.
    - En cas d'interruption de `grist_questions_sync_enabled` supérieure à 48 h, lancer un rattrapage ponctuel : `python3 scripts/k8s_data_jobs.py run --source feedback-grist-sync --mode apply --grist-questions-window-hours 0 --confirm-prod --wait`.

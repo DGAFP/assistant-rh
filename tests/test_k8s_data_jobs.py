@@ -56,7 +56,7 @@ def test_all_deploy_ingestion_manifests_parse_and_enforce_hardening() -> None:
     }
     for name, doc in data_cronjobs.items():
         spec = doc["spec"]
-        assert spec["suspend"] is True, f"{name} must start suspended before Lot 5 cutover"
+        assert spec["suspend"] is False, f"{name} must be active in production"
         assert spec["concurrencyPolicy"] == "Forbid"
         assert spec["timeZone"] == "Europe/Paris"
         job_spec = spec["jobTemplate"]["spec"]
@@ -76,10 +76,17 @@ def test_all_deploy_ingestion_manifests_parse_and_enforce_hardening() -> None:
             assert sc["readOnlyRootFilesystem"] is True
             assert sc["capabilities"] == {"drop": ["ALL"]}
 
+    legi_pod = data_cronjobs["data-legifrance-delta"]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    legi_gate = legi_pod["containers"][0]["command"]
+    assert legi_gate[legi_gate.index("--only-table") + 1] == "rag_chunks_dgafp"
+
+    legi_apply = _parse(["run", "--source", "legifrance", "--mode", "apply", "--confirm-prod"])
+    legi_job = k8s_data_jobs.build_job_manifest(legi_apply, digests=FAKE_DIGESTS, now=NOW)
+    legi_cli_gate = legi_job["spec"]["template"]["spec"]["containers"][0]["command"]
+    assert legi_cli_gate == legi_gate
+
     # Verify legifrance medallion fits on PRO2-XS (3800m / 14Gi allocatable).
-    legi_medallion = data_cronjobs["data-legifrance-delta"]["spec"]["jobTemplate"]["spec"]["template"]["spec"][
-        "initContainers"
-    ][0]
+    legi_medallion = legi_pod["initContainers"][0]
     assert legi_medallion["resources"]["requests"] == {"cpu": "2000m", "memory": "6Gi"}
     assert legi_medallion["resources"]["limits"] == {"cpu": "3500m", "memory": "10Gi"}
 

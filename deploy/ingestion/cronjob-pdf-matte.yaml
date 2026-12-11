@@ -10,7 +10,7 @@ metadata:
 spec:
   schedule: "30 3 * * *"
   timeZone: Europe/Paris
-  suspend: true
+  suspend: false
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 5
@@ -88,7 +88,7 @@ spec:
                 - name: scratch-tmp
                   mountPath: /tmp
             - name: embeddings
-              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:354c1acf09afca40d4f669ef18bfe5cb95230a556ba86f5163300e290f0c4599
+              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:b69c7842ee24a29a4583883a2fabf5197589d576f3373cd0d36c5065b23e2090
               command:
                 - data-ingestion
                 - embeddings
@@ -123,7 +123,7 @@ spec:
                   mountPath: /tmp
           containers:
             - name: embedding-coverage-gate
-              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:354c1acf09afca40d4f669ef18bfe5cb95230a556ba86f5163300e290f0c4599
+              image: rg.fr-par.scw.cloud/assistant-rh-production/embeddings-job@sha256:b69c7842ee24a29a4583883a2fabf5197589d576f3373cd0d36c5065b23e2090
               command:
                 - data-ingestion
                 - embeddings
