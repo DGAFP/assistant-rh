@@ -47,7 +47,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: sync
-              image: rg.fr-par.scw.cloud/assistant-rh-production/feedback-grist-sync@sha256:61a52b2c6f37053f33347d9b718e58dcc86d1daf1b549d32168bc302b8007c15
+              image: rg.fr-par.scw.cloud/assistant-rh-production/feedback-grist-sync@sha256:9d939672dc1145d4779ee53ff3616f070243e50b86ecb1a7deb0ff1058c22a30
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
