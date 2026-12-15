@@ -2,7 +2,7 @@ name: Tagged API delivery
 run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.hermes_request_id && format('Hermes staging {0}', inputs.hermes_request_id) || ' ' }}
 
 # release.py accepts only successful protected tag pushes already integrated into
-# main; no PR code, downloaded artifacts or untrusted caches reach publication.
+# main. The first-RC path verifies the main CI artifact as data and never executes it.
 on: # zizmor: ignore[dangerous-triggers]
   # This privileged definition always comes from the default branch.
   workflow_run:
@@ -11,12 +11,12 @@ on: # zizmor: ignore[dangerous-triggers]
   workflow_dispatch:
     inputs:
       action:
-        description: Resume a pending delivery or redeploy a validated release
+        description: First staging RC, resume or redeploy a validated release
         type: choice
-        options: [resume, redeploy]
+        options: [first_rc, resume, redeploy]
         required: true
       release_tag:
-        description: Existing protected tag (vX.Y.Z-rc.N or vX.Y.Z)
+        description: Protected release tag (existing except for first_rc)
         type: string
         required: true
       delivery_id:
@@ -29,6 +29,19 @@ on: # zizmor: ignore[dangerous-triggers]
         type: string
         required: false
 
+      source_sha:
+        description: Reviewed commit on main for first_rc
+        type: string
+        required: false
+      image_digest:
+        description: Reviewed staging API image digest for first_rc
+        type: string
+        required: false
+      candidate_run_id:
+        description: Successful main CI run producing the exact candidate for first_rc
+        type: string
+        required: false
+
 permissions:
   contents: read
 
@@ -37,7 +50,8 @@ jobs:
     if: >-
       github.repository == 'DGAFP/assistant-rh' &&
       github.ref == 'refs/heads/main' &&
-      vars.TAGGED_RELEASES_ENABLED == 'true'
+      (vars.TAGGED_RELEASES_ENABLED == 'true' ||
+       (github.event_name == 'workflow_dispatch' && inputs.action == 'first_rc'))
     runs-on: ubuntu-latest
     outputs:
       delivery: ${{ steps.plan.outputs.delivery }}
@@ -47,6 +61,8 @@ jobs:
       environment: ${{ steps.plan.outputs.environment }}
       action: ${{ steps.plan.outputs.action }}
       delivery_key: ${{ steps.plan.outputs.delivery_key }}
+      candidate_digest: ${{ steps.plan.outputs.candidate_digest }}
+      candidate_run_id: ${{ steps.plan.outputs.candidate_run_id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -57,6 +73,9 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
+          TAGGED_RELEASES_ENABLED: ${{ vars.TAGGED_RELEASES_ENABLED }}
+          HERMES_FIRST_RC_ENABLED: ${{ vars.HERMES_FIRST_RC_ENABLED }}
+          HERMES_FIRST_RC_DISPATCH_ACTOR_ID: ${{ vars.HERMES_FIRST_RC_DISPATCH_ACTOR_ID }}
           PRODUCTION_ENABLED: ${{ vars.KAPSULE_PRODUCTION_CD_ENABLED }}
         run: python3 deploy/api/release.py plan
 
@@ -94,7 +113,9 @@ jobs:
   deliver:
     needs: [plan, qualify-source]
     if: needs.plan.outputs.delivery == 'true'
-    runs-on: ubuntu-latest
+    # The first-RC runner must be ephemeral and restricted to this workflow on main.
+    runs-on: ${{ fromJSON(needs.plan.outputs.action == 'first_rc' &&
+      '{"group":"assistant-rh-staging-release","labels":"assistant-rh-staging-recipe"}' || '["ubuntu-latest"]') }}
     timeout-minutes: 120
     environment: ${{ needs.plan.outputs.environment }}
     # Held through publication, Flux reconciliation and authenticated recipe proof.
@@ -135,6 +156,7 @@ jobs:
         with:
           version: v3.20.2
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        if: needs.plan.outputs.action != 'first_rc'
       - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1
         with:
           version: 1.3.0
@@ -144,11 +166,16 @@ jobs:
       - name: Authenticate the target registry
         env:
           REGISTRY_KEY: ${{ secrets.SCW_REGISTRY_SECRET_KEY }}
+          DELIVERY_ACTION: ${{ needs.plan.outputs.action }}
         run: |
           set -euo pipefail
           test -n "$REGISTRY_KEY"
-          mkdir -m 700 -p "$DOCKER_CONFIG"
-          printf '%s' "$REGISTRY_KEY" | docker login "${RELEASE_REGISTRY%%/*}" -u nologin --password-stdin
+          install -d -m 700 "$DOCKER_CONFIG"
+          if [[ "$DELIVERY_ACTION" == first_rc ]]; then
+            printf '%s' "$REGISTRY_KEY" | oras login "${RELEASE_REGISTRY%%/*}" -u nologin --password-stdin --registry-config "$TARGET_REGISTRY_CONFIG"
+          else
+            printf '%s' "$REGISTRY_KEY" | docker login "${RELEASE_REGISTRY%%/*}" -u nologin --password-stdin
+          fi
       - name: Authenticate read access to staging for production promotion
         if: needs.plan.outputs.target == 'production' && needs.plan.outputs.delivery_key == 'release'
         env:
@@ -156,11 +183,63 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$STAGING_READ_KEY"
-          mkdir -m 700 -p "$(dirname "$SOURCE_REGISTRY_CONFIG")"
+          install -d -m 700 "$(dirname "$SOURCE_REGISTRY_CONFIG")"
           printf '%s' "$STAGING_READ_KEY" | oras login rg.fr-par.scw.cloud -u nologin --password-stdin --registry-config "$SOURCE_REGISTRY_CONFIG"
       - name: Publish and wait for observed deployment and recipe proof
+        if: needs.plan.outputs.action != 'first_rc'
         run: python3 deploy/api/release.py publish
+      - name: Publish the exact first RC and validate it with a real staging recipe
+        if: needs.plan.outputs.action == 'first_rc'
+        env:
+          TAGGED_RELEASES_ENABLED: ${{ vars.TAGGED_RELEASES_ENABLED }}
+          HERMES_FIRST_RC_ENABLED: ${{ vars.HERMES_FIRST_RC_ENABLED }}
+          HERMES_FIRST_RC_DISPATCH_ACTOR_ID: ${{ vars.HERMES_FIRST_RC_DISPATCH_ACTOR_ID }}
+          HERMES_FIRST_RC_TAG_TOKEN: ${{ secrets.HERMES_FIRST_RC_TAG_TOKEN }}
+          CANDIDATE_DIGEST: ${{ needs.plan.outputs.candidate_digest }}
+          CANDIDATE_RUN_ID: ${{ needs.plan.outputs.candidate_run_id }}
+        run: python3 deploy/api/first_staging_rc.py
+      - name: Transfer the staging recipe to the hosted attestation job
+        if: needs.plan.outputs.action == 'first_rc'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: first-rc-recipe-${{ github.run_id }}
+          path: ${{ runner.temp }}/automated-staging-recipe.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Remove registry credentials
         if: always()
         run: |
           rm -f "${TARGET_REGISTRY_CONFIG:-}" "${SOURCE_REGISTRY_CONFIG:-}"
+
+  record-first-rc:
+    needs: [plan, deliver]
+    if: needs.plan.outputs.action == 'first_rc' && needs.plan.outputs.target == 'staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: kapsule-staging
+    permissions:
+      contents: write
+      deployments: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: first-rc-recipe-${{ github.run_id }}
+          path: ${{ runner.temp }}/first-rc-recipe
+      - name: Sign the observed staging recipe
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/first-rc-recipe/automated-staging-recipe.json
+      - name: Verify the attestation and record the staging result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          PROOF: ${{ runner.temp }}/first-rc-recipe/automated-staging-recipe.json
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: python3 deploy/api/release.py attest-staging-recipe --tag "$RELEASE_TAG" --proof "$PROOF" --bundle "$BUNDLE"

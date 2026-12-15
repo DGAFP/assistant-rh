@@ -16,11 +16,19 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-REPOSITORY = "DGAFP/assistant-rh"
-STAGING_REGISTRY = "rg.fr-par.scw.cloud/assistant-rh-staging"
-TAG = re.compile(r"v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))(?:-rc\.([1-9][0-9]*))?")
-DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
-SHA = re.compile(r"[a-f0-9]{40}")
+from staging_recipe import (
+    DELIVERY_WORKFLOW,
+    DIGEST,
+    RECIPE_ASSET,
+    RECIPE_BUNDLE,
+    REPOSITORY,
+    SHA,
+    STAGING_REGISTRY,
+    TAG,
+    serialized,
+    verify_staging_bundle,
+)
+
 PLAN_ASSET = "reservation.json"
 MANIFEST_ASSET = "delivery.json"
 RECEIPT_ASSET = "receipt.json"
@@ -36,11 +44,11 @@ class SafeRedirect(urllib.request.HTTPRedirectHandler):
         return redirected
 
 
-def api(path, data=None, method=None, binary=None):
+def api(path, data=None, method=None, binary=None, *, token=None):
     host = "https://uploads.github.com" if binary is not None else "https://api.github.com"
     url = host + (path if path.startswith("/user") else f"/repos/{REPOSITORY}/" + path)
     headers = {
-        "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+        "Authorization": "Bearer " + (token if token is not None else os.environ["GH_TOKEN"]),
         "Accept": "application/vnd.github+json",
     }
     body = json.dumps(data).encode() if data is not None else binary
@@ -97,6 +105,19 @@ def resolve_tag(tag):
     raise RuntimeError("Tag does not resolve to a commit")
 
 
+HERMES_FIRST_RC_TAG = "Assistant RH Hermes staging first RC v1"
+
+
+def managed_staging_tag(tag):
+    if classify(tag)[1] != "staging":
+        return False
+    ref = api("git/ref/tags/" + urllib.parse.quote(tag, safe=""))
+    if not ref or ref["object"]["type"] != "tag":
+        return False
+    annotation = api("git/tags/" + ref["object"]["sha"])
+    return annotation["message"].splitlines()[:1] == [HERMES_FIRST_RC_TAG]
+
+
 def plan():
     if os.environ.get("GITHUB_REPOSITORY") != REPOSITORY or os.environ.get("GITHUB_REF") != "refs/heads/main":
         raise RuntimeError("Privileged delivery must run from the protected default branch")
@@ -112,10 +133,21 @@ def plan():
         if not TAG.fullmatch(tag):
             output(delivery="false")
             return
+        if managed_staging_tag(tag):
+            output(delivery="false")
+            return
         expected_sha = run["head_sha"]
     else:
         inputs = event["inputs"]
         tag, action = inputs["release_tag"], inputs["action"]
+        if action == "first_rc":
+            from first_staging_rc import authorized_inputs
+            source, digest, candidate_run = authorized_inputs(inputs)
+            command("git", "merge-base", "--is-ancestor", source, "origin/main")
+            output(delivery="true", tag=tag, source_sha=source, target="staging", action=action,
+                   environment="kapsule-staging", delivery_key="release",
+                   candidate_digest=digest, candidate_run_id=candidate_run)
+            return
         if action not in {"resume", "redeploy"}:
             raise RuntimeError("Unsupported delivery operation")
         expected_sha = resolve_tag(tag)
@@ -184,10 +216,6 @@ def upload(release, name, content):
     api(f"releases/{release['id']}/assets?name=" + urllib.parse.quote(name, safe=""), binary=content)
 
 
-def serialized(value):
-    return (json.dumps(value, sort_keys=True, indent=2) + "\n").encode()
-
-
 def read_manifest(release, name=MANIFEST_ASSET):
     raw = download(release, name)
     if raw is None:
@@ -225,6 +253,42 @@ def receipt(release, manifest, name=RECEIPT_ASSET):
     return proof
 
 
+def delivery_validation(record, manifest, proof_name=RECEIPT_ASSET):
+    if not manifest.get("prepared_candidate"):
+        return receipt(record, manifest, proof_name)
+    if proof_name != RECEIPT_ASSET or asset(record, "revocation.json"):
+        return None
+    raw = download(record, RECIPE_ASSET)
+    bundle = download(record, RECIPE_BUNDLE)
+    if raw is None or bundle is None:
+        return None
+    return verify_staging_bundle(manifest, raw, bundle, command)
+
+
+def record_staging_recipe(args):
+    record = release_for(args.tag)
+    manifest = read_manifest(record)
+    if (
+        os.environ.get("GITHUB_WORKFLOW_REF") != DELIVERY_WORKFLOW + "@refs/heads/main"
+        or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+        or os.environ.get("GITHUB_SHA") != manifest["definition_sha"]
+        or resolve_tag(args.tag) != manifest["source_sha"]
+        or asset(record, "revocation.json")
+    ):
+        raise RuntimeError("This workflow run cannot record the staging recipe")
+    raw = Path(args.proof).read_bytes()
+    candidate_bundle = Path(args.bundle).read_bytes()
+    existing_bundle = download(record, RECIPE_BUNDLE)
+    bundle = existing_bundle if existing_bundle is not None else candidate_bundle
+    proof = verify_staging_bundle(manifest, raw, bundle, command)
+    if proof["workflow_run_id"] != int(os.environ["GITHUB_RUN_ID"]):
+        raise RuntimeError("The recipe was generated by another workflow run")
+    upload(record, RECIPE_ASSET, raw)
+    upload(record, RECIPE_BUNDLE, bundle)
+    complete(manifest)
+    sys.stdout.write("Signed authenticated staging recipe recorded.\n")
+
+
 def find_candidate(tag, sha):
     version, _ = classify(tag)
     for page in range(1, 11):
@@ -237,7 +301,7 @@ def find_candidate(tag, sha):
             if raw is None:
                 continue
             manifest = read_manifest(release)
-            if manifest["source_sha"] == sha and receipt(release, manifest):
+            if manifest["source_sha"] == sha and delivery_validation(release, manifest):
                 return manifest
         if len(releases) < 100:
             break
@@ -299,11 +363,16 @@ def active_deployment(target, tag, key="release", recovery=False):
         if not statuses or statuses[0]["state"] in {"queued", "pending", "in_progress"}:
             if (payload.get("tag") != tag or payload.get("delivery_key", "release") != key) and not recovery:
                 raise RuntimeError("Another delivery is still active; reconcile it before publishing")
+            first_run = payload.get("staging_recipe_run_id")
+            if first_run and str(first_run) != os.environ.get("GITHUB_RUN_ID"):
+                run = api(f"actions/runs/{first_run}")
+                if not run or run["status"] != "completed":
+                    raise RuntimeError("The first staging RC is still running or could not be reconciled")
             return deployment
     return None
 
 
-def publish():
+def publish(prepared=None):
     tag, sha = os.environ["RELEASE_TAG"], os.environ["SOURCE_SHA"]
     _, target = classify(tag)
     if resolve_tag(tag) != sha:
@@ -320,34 +389,60 @@ def publish():
         raise RuntimeError("Invalid cluster API server")
     if command("git", "rev-parse", "HEAD", cwd="source") != sha:
         raise RuntimeError("Application checkout differs from the resolved tag")
-    if not os.environ.get("RELEASE_VALIDATORS"):
+    if prepared and (target != "staging" or prepared["source_sha"] != sha):
+        raise RuntimeError("The prepared image is scoped to the exact staging source")
+    if not prepared and not os.environ.get("RELEASE_VALIDATORS"):
         raise RuntimeError("Recipe validators must be configured before publishing")
     key = os.environ.get("DELIVERY_KEY", "release")
     plan_name, manifest_name, proof_name = delivery_assets(key)
     recovery = key != "release"
+    if prepared and recovery:
+        raise RuntimeError("The prepared image is scoped to the first RC")
     values = Path("source/deploy/api/" + target + ".yaml")
     if not values.is_file():
         raise RuntimeError("Reviewed environment values are missing: " + str(values))
     record = release_for(tag, create=not recovery)
     reserved = download(record, plan_name)
     reservation = json.loads(reserved) if reserved is not None else None
-    if reservation and reservation.get("candidate_manifest"):
+    reserved_candidate = reservation.get("prepared_candidate") if reservation else None
+    if prepared and reservation and reserved_candidate != prepared:
+        raise RuntimeError("Delivery reservation belongs to a different route or candidate")
+    saved = download(record, manifest_name)
+    if reserved_candidate and not prepared:
+        if recovery or saved is None:
+            raise RuntimeError("First staging RC has no published manifest to resume")
+        manifest = read_manifest(record, manifest_name)
+        if (
+            manifest.get("prepared_candidate") != reserved_candidate
+            or manifest["source_sha"] != sha
+            or manifest["registry"] != registry
+            or manifest["cluster_server"] != server
+            or not delivery_validation(record, manifest, proof_name)
+        ):
+            raise RuntimeError("First staging RC has no valid signed recipe to resume")
+        complete(manifest)
+        sys.stdout.write("The signed staging recipe already validates this delivery.\n")
+        return
+    if prepared:
+        candidate = {"tag": None, "api": {"repository": prepared["image"], "digest": prepared["digest"]}}
+    elif reservation and reservation.get("candidate_manifest"):
         original = reservation["candidate_manifest"]
         candidate_record = release_for(original["tag"])
         candidate = read_manifest(candidate_record)
-        if candidate != original or not receipt(candidate_record, candidate):
+        if candidate != original or not delivery_validation(candidate_record, candidate):
             raise RuntimeError("The reserved candidate changed or its validation was revoked")
     elif recovery:
         candidate = read_manifest(record)
-        if not receipt(record, candidate):
+        if not delivery_validation(record, candidate):
             raise RuntimeError("Only a previously validated delivery can be redeployed")
     else:
         candidate = find_candidate(tag, sha) if target == "production" else None
-    saved = download(record, manifest_name)
     if saved is not None:
         manifest = read_manifest(record, manifest_name)
         if manifest["source_sha"] != sha or manifest["registry"] != registry or manifest["cluster_server"] != server:
             raise RuntimeError("Existing release points at another source commit")
+        if prepared:
+            raise RuntimeError("The first staging RC already has a published manifest")
         if receipt(record, manifest, proof_name):
             complete(manifest)
             sys.stdout.write("This delivery has already been validated.\n")
@@ -366,6 +461,8 @@ def publish():
             "chart_version": next_chart_version(registry_tags(registry)),
             "candidate_manifest": candidate,
         }
+        if prepared:
+            reservation["prepared_candidate"] = prepared
         upload(record, plan_name, serialized(reservation))
     else:
         if any(
@@ -395,6 +492,7 @@ def publish():
                     "tag": tag,
                     "delivery_key": key,
                     "recovery_of": previous,
+                    **({"staging_recipe_run_id": int(os.environ["GITHUB_RUN_ID"])} if prepared else {}),
                 },
             },
         )
@@ -417,7 +515,7 @@ def publish():
             expected_registry = registry if recovery else STAGING_REGISTRY
             if source["repository"] != expected_registry + "/assistant-rh-api":
                 raise RuntimeError("Unexpected candidate image repository")
-            source_config = os.environ["TARGET_REGISTRY_CONFIG"] if recovery else os.environ["SOURCE_REGISTRY_CONFIG"]
+            source_config = os.environ["TARGET_REGISTRY_CONFIG" if recovery or prepared else "SOURCE_REGISTRY_CONFIG"]
             command(
                 "oras",
                 "cp",
@@ -506,9 +604,11 @@ def publish():
         if not DIGEST.fullmatch(digest):
             raise RuntimeError("Invalid published image digest")
         if candidate:
+            image_source = ("--image-src", "remote") if prepared else ()
             command(
                 "trivy",
                 "image",
+                *image_source,
                 "--scanners",
                 "vuln,secret",
                 "--severity",
@@ -572,6 +672,8 @@ def publish():
         raise RuntimeError("Invalid chart digest")
     upload(record, manifest_name, serialized(manifest))
     sys.stdout.write(f"Published {tag}; deployment {active['id']} awaits observed Flux state and recipe proof.\n")
+    if prepared:
+        return manifest
     wait_for_receipt(record, manifest, proof_name)
 
 
@@ -616,25 +718,20 @@ def ready(resource):
     )
 
 
-def confirm(args):
-    record = release_for(args.tag)
-    _, manifest_name, proof_name = delivery_assets(args.delivery_id)
-    manifest = read_manifest(record, manifest_name)
-    recipe_bytes = Path(args.recipe).read_bytes()
-    recipe = json.loads(recipe_bytes)
-    if (
-        any(recipe.get(k) != manifest[k] for k in ("tag", "source_sha", "target"))
-        or not all(recipe.get("checks", {}).get(k) is True for k in ("authentication", "sse", "isolation"))
-        or not str(recipe.get("report_url", "")).startswith("https://")
-    ):
-        raise RuntimeError("An authenticated recipe report bound to this delivery is required")
-    validator = api("/user")["login"]
-    if validator not in os.environ.get("RELEASE_VALIDATORS", "").split(","):
-        raise RuntimeError("This operator is not a configured recipe validator")
-    kubectl = [args.kubectl, "--kubeconfig", args.kubeconfig, "--request-timeout=20s"]
-    server = command(*kubectl, "config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}")
-    if server != manifest["cluster_server"]:
+def release_kubectl(expected_server, kubeconfig, kubectl_bin, *, require_tls=False):
+    kubectl = [kubectl_bin, "--kubeconfig", kubeconfig, "--request-timeout=20s"]
+    view = [*kubectl, "config", "view", "--minify"]
+    server = command(*view, "-o", "jsonpath={.clusters[0].cluster.server}")
+    if not expected_server or server != expected_server:
         raise RuntimeError("Kubeconfig does not target this delivery's cluster")
+    if require_tls and command(*view, "-o", "jsonpath={.clusters[0].cluster.insecure-skip-tls-verify}") not in {"", "false"}:
+        raise RuntimeError("The staging recipe requires verified TLS")
+    return kubectl
+
+
+def observe_manifest(manifest, kubeconfig, kubectl_bin="kubectl"):
+    prepared = manifest.get("prepared_candidate")
+    kubectl = release_kubectl(manifest["cluster_server"], kubeconfig, kubectl_bin, require_tls=bool(prepared))
 
     def read(kind, name, namespace="assistant-rh-api"):
         return json.loads(command(*kubectl, "-n", namespace, "get", kind, name, "-o", "json"))
@@ -667,7 +764,8 @@ def confirm(args):
         spec, status = deployment["spec"], deployment["status"]
         desired = spec.get("replicas", 1)
         if (
-            status.get("observedGeneration") != deployment["metadata"]["generation"]
+            (prepared and desired < 1)
+            or status.get("observedGeneration") != deployment["metadata"]["generation"]
             or status.get("updatedReplicas", 0) != desired
             or status.get("readyReplicas", 0) != desired
             or status.get("replicas", 0) != desired
@@ -676,7 +774,52 @@ def confirm(args):
         images = [c["image"] for c in spec["template"]["spec"]["containers"]]
         if not any(image.split("@")[-1] == manifest[name]["digest"] for image in images):
             raise RuntimeError("Observed image differs from the recipe candidate")
+        if prepared and manifest[name]["repository"] + "@" + manifest[name]["digest"] not in images:
+            raise RuntimeError("The staging workload image is not pinned to the reviewed candidate")
         observed[name] = images
+    conversations = {}
+    for name in ("backend", "frontend"):
+        dependency = read("deployment", "conversations-" + name, "conversations")
+        containers = dependency["spec"]["template"]["spec"]["containers"]
+        conversations[name] = [c["image"] for c in containers]
+        if prepared:
+            spec, status = dependency["spec"], dependency["status"]
+            desired = spec.get("replicas", 1)
+            if (desired < 1 or status.get("observedGeneration") != dependency["metadata"]["generation"]
+                    or any(status.get(key) != desired for key in ("replicas", "updatedReplicas", "readyReplicas"))):
+                raise RuntimeError("The Conversations deployment has not finished rolling out")
+            if name == "backend":
+                endpoints = [entry.get("value") for c in containers for entry in c.get("env", [])
+                             if entry["name"] == "ASSISTANT_RH_API_URL"]
+                if endpoints != ["http://assistant-rh-api.assistant-rh-api.svc.cluster.local:8000/v1"]:
+                    raise RuntimeError("Conversations must target the Assistant RH API in the staging cluster")
+    return {
+        "observed_images": observed,
+        "flux_revision": expected_revision,
+        "helm_values_sha256": hashlib.sha256(serialized(helm["spec"].get("values", {}))).hexdigest(),
+        "conversations_images": conversations,
+    }
+
+
+def confirm(args):
+    record = release_for(args.tag)
+    _, manifest_name, proof_name = delivery_assets(args.delivery_id)
+    manifest = read_manifest(record, manifest_name)
+    if manifest.get("prepared_candidate"):
+        raise RuntimeError("This first staging RC requires the protected workflow recipe")
+    recipe_bytes = Path(args.recipe).read_bytes()
+    recipe = json.loads(recipe_bytes)
+    if (
+        recipe.get("mode") == "simulation"
+        or any(recipe.get(k) != manifest[k] for k in ("tag", "source_sha", "target"))
+        or not all(recipe.get("checks", {}).get(k) is True for k in ("authentication", "sse", "isolation"))
+        or not str(recipe.get("report_url", "")).startswith("https://")
+    ):
+        raise RuntimeError("An authenticated recipe report bound to this delivery is required")
+    validator = api("/user")["login"]
+    if validator not in os.environ.get("RELEASE_VALIDATORS", "").split(","):
+        raise RuntimeError("This operator is not a configured recipe validator")
+    observed = observe_manifest(manifest, args.kubeconfig, args.kubectl)
     proof = {
         "schema": 1,
         "validated": True,
@@ -684,18 +827,12 @@ def confirm(args):
         "target": manifest["target"],
         "source_sha": manifest["source_sha"],
         "manifest_sha256": hashlib.sha256(serialized(manifest)).hexdigest(),
-        "observed_images": observed,
-        "flux_revision": expected_revision,
+        **observed,
         "validator": validator,
         "recipe_sha256": hashlib.sha256(recipe_bytes).hexdigest(),
         "report_url": recipe["report_url"],
         "checked_at": datetime.now(timezone.utc).isoformat(),
-        "helm_values_sha256": hashlib.sha256(serialized(helm["spec"].get("values", {}))).hexdigest(),
     }
-    proof["conversations_images"] = {}
-    for name in ("backend", "frontend"):
-        dependency = read("deployment", "conversations-" + name, "conversations")
-        proof["conversations_images"][name] = [c["image"] for c in dependency["spec"]["template"]["spec"]["containers"]]
     upload(record, proof_name, serialized(proof))
     complete(manifest)
     sys.stdout.write("Flux, rollout and authenticated recipe proof recorded.\n")
@@ -711,8 +848,14 @@ def main():
         confirm_parser.add_argument("--" + name, required=True)
     confirm_parser.add_argument("--kubectl", default="kubectl")
     confirm_parser.add_argument("--delivery-id", default="release")
+    attest = commands.add_parser("attest-staging-recipe")
+    for name in ("tag", "proof", "bundle"):
+        attest.add_argument("--" + name, required=True)
     args = parser.parse_args()
-    {"plan": plan, "publish": publish, "confirm": lambda: confirm(args)}[args.command]()
+    {
+        "plan": plan, "publish": publish, "confirm": lambda: confirm(args),
+        "attest-staging-recipe": lambda: record_staging_recipe(args),
+    }[args.command]()
 
 
 if __name__ == "__main__":
