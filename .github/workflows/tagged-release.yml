@@ -1,4 +1,5 @@
 name: Tagged API delivery
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.hermes_request_id && format('Hermes staging {0}', inputs.hermes_request_id) || ' ' }}
 
 # release.py accepts only successful protected tag pushes already integrated into
 # main; no PR code, downloaded artifacts or untrusted caches reach publication.
@@ -20,6 +21,11 @@ on: # zizmor: ignore[dangerous-triggers]
         required: true
       delivery_id:
         description: Redelivery run ID when resuming a recovery; empty for the original release
+        type: string
+        required: false
+
+      hermes_request_id:
+        description: Opaque staging request identifier for the approval relay
         type: string
         required: false
 
