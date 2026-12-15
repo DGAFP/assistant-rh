@@ -25,6 +25,27 @@ Voir aussi [le fonctionnement Git](../docs/git_flow.md).
    RC vers le registre production. Il exige sa propre preuve de rollout/recette.
    La production reste désactivée jusqu’à son provisionnement explicite.
 
+## Première RC via Hermes
+
+Lorsque le parcours optionnel est activé, `Prepare Hermes staging candidate` publie
+une image candidate après validation du SHA de main. Après le GO QA et le clic,
+le workflow de livraison crée le tag de staging et utilise le digest approuvé.
+Le runner dédié vérifie Flux, la cible API de Conversations, les sessions MATTE,
+le flux SSE, l’isolation et le nettoyage.
+
+Le job GitHub hébergé signe le résultat. La release conserve
+`automated-staging-recipe.json` et `automated-staging-recipe.sigstore.json`.
+La reprise, le redéploiement et la sélection de la RC pour une promotion
+vérifient ces deux fichiers contre le manifeste exact et rejettent une preuve
+révoquée. La preuve du déploiement en production ou d’un nouveau redéploiement
+suit le circuit de confirmation propre à cette intervention.
+
+Si la recette a réussi et que seul le job de signature a échoué, relancer ce
+job GitHub sur le run existant pendant la rétention de l’artefact (sept jours).
+Si la recette a échoué, examiner le déploiement actif avant de proposer une
+nouvelle RC ou de redéployer une version précédemment validée. Le tag existant
+reste attaché à son SHA.
+
 ## Consigner la preuve
 
 Un opérateur configuré dans `RELEASE_VALIDATORS` prépare ce JSON après succès

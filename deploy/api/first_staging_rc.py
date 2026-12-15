@@ -15,6 +15,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import matte_sessions
+import staging_recipe
 import release
 from staging_candidate import artifact_zip, identifier, load_candidate
 
@@ -26,8 +27,6 @@ MODEL = matte_sessions.MODEL
 MARKER = re.compile(r"[a-f0-9]{32}")
 KUBECONFIG = "/run/assistant-rh-staging-recipe/kubeconfig"
 MAX_BODY = 256_000
-PROOF_NAME = "automated-staging-recipe.json"
-PROOF_KIND = "assistant-rh.staging.recipe.authenticated.v1"
 
 
 def authorized_inputs(inputs):
@@ -94,7 +93,7 @@ def verify_sse(headers, body):
         event = json.loads(value)
         if event.get("type") == "error" or event.get("error"):
             raise RuntimeError("Recipe SSE reported an error")
-        if isinstance(event.get("delta"), str):
+        if event.get("type") == "text-delta" and isinstance(event.get("delta"), str):
             parts.append(event["delta"])
     if not "".join(parts).strip():
         raise RuntimeError("Recipe SSE returned an empty answer")
@@ -177,18 +176,6 @@ def wait_for_rollout(manifest):
             time.sleep(20)
 
 
-def complete_recipe(record, manifest, proof):
-    if (manifest["target"] != "staging" or not manifest.get("prepared_candidate")
-            or proof.get("kind") != PROOF_KIND or proof.get("mode") != "authenticated-staging"
-            or any(proof.get(key) != manifest[key] for key in ("target", "tag", "source_sha", "chart_digest"))
-            or proof.get("api_digest") != manifest["api"]["digest"]
-            or proof.get("manifest_sha256") != hashlib.sha256(release.serialized(manifest)).hexdigest()
-            or not all(proof.get("checks", {}).get(key) is True for key in ("authentication", "sse", "isolation", "cleanup"))):
-        raise RuntimeError("Only a real authenticated recipe can validate this staging delivery")
-    release.upload(record, PROOF_NAME, release.serialized(proof))
-    release.complete(manifest)
-
-
 def main():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     inputs = event["inputs"]
@@ -220,14 +207,15 @@ def main():
     if before != after or release.resolve_tag(tag) != sha:
         raise RuntimeError("Staging changed during the authenticated recipe")
     proof = {
-        "schema": 1, "kind": PROOF_KIND, "mode": "authenticated-staging",
+        "schema": 1, "kind": staging_recipe.RECIPE_KIND, "mode": "authenticated-staging",
         "target": "staging", "tag": tag, "source_sha": sha, "api_digest": digest,
         "chart_digest": manifest["chart_digest"], "manifest_sha256": hashlib.sha256(release.serialized(manifest)).hexdigest(),
         "workflow_run_id": identifier(os.environ["GITHUB_RUN_ID"]), "checks": checks, "observed": after,
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
-    complete_recipe(release.release_for(tag), manifest, proof)
-    print("Authenticated staging recipe passed and was recorded against the exact release.")
+    staging_recipe.check_staging_recipe(manifest, proof)
+    Path(os.environ["RUNNER_TEMP"], release.RECIPE_ASSET).write_bytes(release.serialized(proof))
+    print("Authenticated staging recipe passed and is ready for workflow attestation.")
 
 
 if __name__ == "__main__":

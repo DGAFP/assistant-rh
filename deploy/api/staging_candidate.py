@@ -9,8 +9,8 @@ import urllib.request
 import zipfile
 
 REPO = "DGAFP/assistant-rh"
-WORKFLOW = ".github/workflows/kapsule-staging.yml"
-WORKFLOW_API = "actions/workflows/kapsule-staging.yml"
+WORKFLOW = ".github/workflows/prepare-staging-candidate.yml"
+WORKFLOW_API = "actions/workflows/prepare-staging-candidate.yml"
 IMAGE = "rg.fr-par.scw.cloud/assistant-rh-staging/assistant-rh-api"
 KIND = "assistant-rh.staging.api-candidate.v1"
 SHA = re.compile(r"[a-f0-9]{40}")

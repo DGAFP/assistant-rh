@@ -14,6 +14,7 @@ from uuid import UUID
 import first_staging_rc as first
 import release
 import staging_candidate as candidates
+import staging_recipe
 
 SHA = "a" * 40
 IMAGE = "sha256:" + "b" * 64
@@ -32,9 +33,25 @@ ENV = {
 }
 PREPARED = candidates.candidate(SHA, IMAGE, 314, 1)
 MANIFEST = {
-    "target": "staging", "tag": TAG, "source_sha": SHA, "chart_digest": CHART, "api": {"digest": IMAGE},
-    "prepared_candidate": PREPARED, "deployment_id": 7,
+    "schema": 1, "target": "staging", "tag": TAG, "source_sha": SHA, "definition_sha": SHA, "chart_digest": CHART,
+    "api": {"repository": PREPARED["image"], "digest": IMAGE},
+    "registry": release.STAGING_REGISTRY, "cluster_server": ENV["RELEASE_CLUSTER_SERVER"],
+    "prepared_candidate": PREPARED, "deployment_id": 7, "delivery_key": "release", "chart_version": "0.1.0",
 }
+OBSERVED = {
+    "flux_revision": "0.1.0@" + CHART,
+    "observed_images": {"api": [PREPARED["image"] + "@" + IMAGE]},
+}
+
+
+def staging_proof():
+    return {
+        "schema": 1, "kind": staging_recipe.RECIPE_KIND, "mode": "authenticated-staging", "target": "staging",
+        "source_sha": SHA, "tag": TAG, "api_digest": IMAGE, "chart_digest": CHART, "workflow_run_id": 100,
+        "manifest_sha256": hashlib.sha256(release.serialized(MANIFEST)).hexdigest(),
+        "checks": dict(authentication=True, sse=True, isolation=True, cleanup=True), "observed": OBSERVED,
+    }
+
 
 
 def response_zip(proof, name="candidate.json"):
@@ -49,7 +66,7 @@ class Conversations:
         self.chats = {}
         self.same_identity = False
         self.leak = False
-        self.stream = 'data: {"delta":"Une réponse."}\n\ndata: [DONE]\n\n'
+        self.stream = 'data: {"type":"text-delta","delta":"Une réponse."}\n\ndata: [DONE]\n\n'
 
     def __call__(self, method, path, session=None, payload=None):
         def reply(status, body=None):
@@ -133,25 +150,27 @@ class FirstStagingTest(unittest.TestCase):
         self.assertFalse(http.chats)
 
     def test_refuses_same_account_incomplete_stream_and_cross_access(self):
-        for field, value in (("same_identity", True), ("stream", 'data: {"delta":"partiel"}\n\n'), ("leak", True)):
+        for field, value in (
+            ("same_identity", True),
+            ("stream", 'data: {"type":"text-delta","delta":"partiel"}\n\n'),
+            ("stream", 'data: {"type":"reasoning-delta","delta":"partiel"}\n\ndata: [DONE]\n\n'),
+            ("leak", True),
+        ):
             http = Conversations()
             setattr(http, field, value)
             with self.subTest(field=field), self.assertRaises(RuntimeError):
                 first.verify_conversations(http, [1, 2])
             self.assertFalse(http.chats)
 
-    def test_simulation_cannot_upload_a_proof_or_mark_success(self):
-        proof = {
-            "kind": "assistant-rh.staging.recipe.simulation.v1", "mode": "simulation", "target": "staging",
-            "source_sha": SHA, "tag": TAG, "api_digest": IMAGE, "chart_digest": CHART,
-            "manifest_sha256": hashlib.sha256(release.serialized(MANIFEST)).hexdigest(),
-            "checks": dict(authentication=True, sse=True, isolation=True, cleanup=True),
-        }
-        with patch.object(release, "upload") as upload, patch.object(release, "complete") as complete:
-            with self.assertRaises(RuntimeError):
-                first.complete_recipe({"id": 1}, MANIFEST, proof)
-            upload.assert_not_called()
-            complete.assert_not_called()
+    def test_only_exact_authenticated_recipe_can_be_attested(self):
+        for key, bad in (
+            ("mode", "simulation"), ("kind", "simulation"), ("api_digest", CHART),
+            ("workflow_run_id", True), ("manifest_sha256", "0" * 64), ("checks", {"sse": True}),
+            ("target", "production"), ("observed", {"flux_revision": "other"}),
+        ):
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                staging_recipe.check_staging_recipe(MANIFEST, {**staging_proof(), key: bad})
+        staging_recipe.check_staging_recipe(MANIFEST, staging_proof())
 
     def test_existing_rc_cannot_be_retagged(self):
         with patch.object(release, "api", return_value={"object": {"sha": SHA}}) as get:
@@ -162,40 +181,36 @@ class FirstStagingTest(unittest.TestCase):
 
     def test_simulated_chain_records_one_machine_proof_after_recipe(self):
         fixture = Conversations()
-        observed = {"flux_revision": "0.1.0@" + CHART}
         with tempfile.TemporaryDirectory() as tmp:
             event = Path(tmp, "event.json")
             event.write_text(json.dumps({"inputs": INPUTS}))
-            with patch.dict(os.environ, {**ENV, "GITHUB_EVENT_PATH": str(event)}, clear=True):
+            with patch.dict(os.environ, {**ENV, "GITHUB_EVENT_PATH": str(event), "RUNNER_TEMP": tmp}, clear=True):
                 with (
                     patch.object(first, "load_candidate", return_value=PREPARED),
                     patch.object(first, "session_credentials", return_value=[1, 2]),
                     patch.object(first, "request", side_effect=fixture),
-                    patch.object(first, "wait_for_rollout", return_value=observed),
+                    patch.object(first, "wait_for_rollout", return_value=OBSERVED),
                     patch.object(first, "create_tag") as create,
                     patch.object(release, "command", return_value=SHA),
                     patch.object(release, "active_deployment", return_value=None),
                     patch.object(release, "api", return_value={"object": {"sha": SHA}}),
                     patch.object(release, "release_kubectl"),
                     patch.object(release, "publish", return_value=MANIFEST) as publish,
-                    patch.object(release, "observe_manifest", return_value=observed) as observe,
+                    patch.object(release, "observe_manifest", return_value=OBSERVED) as observe,
                     patch.object(release, "resolve_tag", return_value=SHA),
-                    patch.object(release, "release_for", return_value={"id": 1}),
                     patch.object(release, "upload") as upload,
                     patch.object(release, "complete") as complete,
                 ):
                     first.main()
                     create.assert_called_once_with(TAG, SHA, "fake")
                     publish.assert_called_once_with(prepared=PREPARED)
-                    complete.assert_called_once_with(MANIFEST)
-                    record, name, proof = upload.call_args.args
-                    self.assertEqual(name, first.PROOF_NAME)
-                    self.assertEqual(json.loads(proof)["api_digest"], IMAGE)
+                    recipe = Path(tmp, release.RECIPE_ASSET)
+                    self.assertEqual(json.loads(recipe.read_bytes())["api_digest"], IMAGE)
+                    recipe.unlink()
                     observe.return_value = {"flux_revision": "diverged"}
-                    upload.reset_mock()
-                    complete.reset_mock()
                     with self.assertRaisesRegex(RuntimeError, "changed"):
                         first.main()
+                    self.assertFalse(recipe.exists())
                     upload.assert_not_called()
                     complete.assert_not_called()
 
