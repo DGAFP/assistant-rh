@@ -1,8 +1,10 @@
 """Exercise the delivery gate with synthetic GitHub run metadata; no network."""
 
 import importlib.util
+import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("gate", Path(__file__).with_name("wait-required-checks.py"))
 gate = importlib.util.module_from_spec(spec)
@@ -28,6 +30,17 @@ class DeliveryGateTest(unittest.TestCase):
 
     def test_success(self):
         self.assertEqual(gate.evaluate(self.runs(), SHA), [])
+
+    def test_reads_github_without_the_cli_and_refuses_missing_checks_endpoint(self):
+        env = {"GITHUB_REPOSITORY": gate.REPOSITORY, "GITHUB_REF": "refs/heads/main",
+               "SOURCE_SHA": SHA, "RELEASE_TAG": "v1.2.3-rc.4"}
+        with patch.dict(os.environ, env, clear=True), patch.object(gate, "api") as api:
+            api.return_value = {"total_count": len(gate.REQUIRED), "workflow_runs": self.runs()}
+            gate.main()
+            api.assert_called_once_with(f"actions/runs?head_sha={SHA}&per_page=100")
+            api.return_value = None
+            with self.assertRaises(RuntimeError):
+                gate.main()
 
     def test_missing_workflow(self):
         self.assertEqual(gate.evaluate(self.runs()[1:], SHA), [gate.REQUIRED[0]])

@@ -106,7 +106,8 @@ class ReleaseTest(unittest.TestCase):
     @patch.object(delivery, "upload")
     @patch.object(delivery, "command")
     @patch.object(delivery, "resolve_tag", return_value=SHA)
-    def test_main_and_pr_runs_cannot_publish_and_moved_tags_are_refused(self, resolve, command, upload):
+    @patch.object(delivery, "managed_staging_tag", return_value=False)
+    def test_main_and_pr_runs_cannot_publish_and_moved_tags_are_refused(self, managed, resolve, command, upload):
         with tempfile.TemporaryDirectory() as temporary:
             event = Path(temporary) / "event.json"
             output = Path(temporary) / "output"

@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Fail closed until required push workflows succeed on this exact delivery revision."""
 
-import json
 import os
 import re
-import subprocess
 import sys
 import time
 
+from release import REPOSITORY, api
+
 REQUIRED = ["ci-tests.yml", "codeql.yml"]
-REPOSITORY = "DGAFP/assistant-rh"
 BRANCH = "main"
 
 
@@ -43,15 +42,9 @@ def main():
         raise RuntimeError("Invalid commit SHA")
     deadline = time.monotonic() + 3600
     while True:
-        result = subprocess.run(
-            ["gh", "api", f"repos/{REPOSITORY}/actions/runs?head_sha={sha}&per_page=100"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode:
+        payload = api(f"actions/runs?head_sha={sha}&per_page=100")
+        if payload is None:
             raise RuntimeError("GitHub checks could not be read; refusing publication")
-        payload = json.loads(result.stdout)
         if payload["total_count"] > 100:
             raise RuntimeError("Too many workflow runs to validate unambiguously")
         pending = evaluate(payload["workflow_runs"], sha, os.environ["RELEASE_TAG"])
