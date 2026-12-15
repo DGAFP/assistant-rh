@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 
 import pytest
+from assistant_rh_api.core import chat
 from assistant_rh_api.db.run_store import ChatRunStore
 from assistant_rh_api.handlers.app import create_app
 from assistant_rh_api.handlers.chat_stream import StreamSettings
@@ -67,7 +68,7 @@ async def test_stream_persistence_is_atomic_and_precedes_terminal(repository_db,
 
 @pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.parametrize("shutdown", [False, True])
-async def test_lost_commit_response_releases_requests_without_retry(repository_db, repository_dsn, streaming, shutdown, caplog):
+async def test_lost_commit_response_releases_requests_without_retry(repository_db, repository_dsn, streaming, shutdown, caplog, monkeypatch):
     auth = service()
     issued = await auth.login("beta", "password", "local")
     async with proxied_database(repository_dsn, timeout_seconds=0.5) as (database, proxy):
@@ -91,7 +92,10 @@ async def test_lost_commit_response_releases_requests_without_retry(repository_d
 
         runtime = Runtime(runs=Store())
         runtime.llm = StreamLLM()
-        runtime.service._finalization_timeout = 0.25
+        # Start without a deadline: the fault we test is lost COMMIT confirmation,
+        # so the deadline must fire only after Postgres has made the write visible.
+        commit_deadline = asyncio.timeout(None)
+        monkeypatch.setattr(chat, "timeout", lambda _: commit_deadline)
         app = create_app(auth_service=auth, chat_service=runtime.service, environ={}, stream_settings=StreamSettings(ping_seconds=0.01))
         exchange = Exchange(app, issued, {**BODY, "stream": streaming})
         closing = None
@@ -99,13 +103,18 @@ async def test_lost_commit_response_releases_requests_without_retry(repository_d
             await asyncio.wait_for(proxy.response_dropped.wait(), 2)
             # Observe the committed result through an independent connection.
             saved = await ChatRunStore(repository_db).get(writes[0].turn_id)
+            assert saved is not None, "Postgres must commit before we simulate the finalization deadline"
             assert saved.status == "completed" and saved.sources and saved.events
             if shutdown:
                 closing = asyncio.gather(app.state.stream_workers.aclose(), app.state.non_stream_requests.aclose())
+                await asyncio.sleep(0)
+            commit_deadline.reschedule(asyncio.get_running_loop().time())
+            if closing is not None:
                 done, _ = await asyncio.wait({closing}, timeout=1)
                 assert closing in done, "shutdown must not wait indefinitely for the missing COMMIT reply"
                 await closing
             await exchange.finish()
+            assert commit_deadline.expired()
             assert [run.status for run in writes] == ["completed"]
             assert "finalization timed out" in caplog.text
             assert not app.state.stream_workers.active and not app.state.non_stream_requests.active

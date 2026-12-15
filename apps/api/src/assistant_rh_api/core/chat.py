@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from asyncio import timeout
 from collections.abc import Callable
 from datetime import timezone
 from typing import Literal
@@ -75,7 +76,7 @@ class ChatService:
         # A committed completed run must never be replaced with a cancelled run.
         async def persist() -> None:
             try:
-                async with asyncio.timeout(self._finalization_timeout):
+                async with timeout(self._finalization_timeout):
                     await self._runs.finalize(run)
             except TimeoutError:
                 raise FinalizationTimeout() from None
