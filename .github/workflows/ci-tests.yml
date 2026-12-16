@@ -15,24 +15,36 @@ jobs:
     env:
       UV_CACHE_DIR: .uv-cache
       API_SYNTHETIC_POSTGRES_DSN: postgresql://assistant_rh_api:assistant_rh_api@127.0.0.1:55433/assistant_rh_api_test?sslmode=disable
-    services:
-      api-postgres:
-        image: pgvector/pgvector:pg17
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Configure Docker Hub cache
+        run: bash .github/scripts/configure-docker-cache.sh
+
+      - name: Start synthetic Postgres
+        id: postgres
         env:
           POSTGRES_USER: assistant_rh_api
           POSTGRES_PASSWORD: assistant_rh_api
           POSTGRES_DB: assistant_rh_api_test
-        ports:
-          - 55433:5432
-        options: >-
-          --health-cmd "pg_isready -U assistant_rh_api -d assistant_rh_api_test"
-          --health-interval 2s
-          --health-timeout 3s
-          --health-retries 20
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
+        run: |
+          set -euo pipefail
+          docker run --detach --rm --name synthetic-api-postgres \
+            --publish 127.0.0.1:55433:5432 \
+            --env POSTGRES_USER --env POSTGRES_PASSWORD --env POSTGRES_DB \
+            --health-cmd 'pg_isready -U assistant_rh_api -d assistant_rh_api_test' \
+            --health-interval 2s --health-timeout 3s --health-retries 20 \
+            pgvector/pgvector:pg17
+          echo "started=true" >> "$GITHUB_OUTPUT"
+          deadline=$((SECONDS + 60))
+          until docker inspect --format '{{.State.Health.Status}}' synthetic-api-postgres | grep -qx healthy; do
+            if (( SECONDS >= deadline )); then
+              docker logs synthetic-api-postgres
+              exit 1
+            fi
+            sleep 2
+          done
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
@@ -79,6 +91,10 @@ jobs:
           docker compose --project-directory . -f docker/api/compose.yml up --build -d --wait
           smoke_endpoint=$(docker compose --project-directory . -f docker/api/compose.yml port api 8000)
           API_PORT="${smoke_endpoint##*:}" uv run --no-sync python docker/api/smoke-auth.py
+
+      - name: Stop synthetic Postgres
+        if: always() && steps.postgres.outputs.started == 'true'
+        run: docker stop synthetic-api-postgres
 
   private-conformance:
     name: Private M0b conformance
