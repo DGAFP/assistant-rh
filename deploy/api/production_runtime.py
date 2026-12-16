@@ -1,0 +1,115 @@
+"""Technical proof for a confirmed Assistant RH production promotion."""
+
+import hashlib
+import re
+
+from staging_recipe import DIGEST, SHA, TAG, serialized
+
+RUNTIME_ASSET = "production-runtime.json"
+RUNTIME_KIND = "assistant-rh.production.runtime.v1"
+
+
+def runtime_scope(manifest):
+    verification = manifest.get("runtime_verification") or {}
+    version = TAG.fullmatch(manifest.get("tag", ""))
+    if (
+        manifest.get("target") != "production"
+        or not version
+        or version[2] is not None
+        or manifest.get("delivery_key") != "release"
+        or verification.get("kind") != RUNTIME_KIND
+        or not re.fullmatch(r"[a-f0-9]{32}", verification.get("marker", ""))
+        or type(verification.get("run_id")) is not int
+        or verification["run_id"] < 1
+        or type(manifest.get("deployment_id")) is not int
+        or manifest["deployment_id"] < 1
+        or not SHA.fullmatch(manifest.get("source_sha", ""))
+        or not SHA.fullmatch(manifest.get("definition_sha", ""))
+        or not DIGEST.fullmatch(manifest.get("chart_digest", ""))
+        or not DIGEST.fullmatch(manifest["api"]["digest"])
+        or manifest["api"]["repository"] != manifest["registry"] + "/assistant-rh-api"
+    ):
+        raise RuntimeError("Invalid production runtime-verification manifest")
+    return {
+        "tag": manifest["tag"],
+        "target": "production",
+        "source_sha": manifest["source_sha"],
+        "definition_sha": manifest["definition_sha"],
+        "deployment_id": manifest["deployment_id"],
+        "marker": verification["marker"],
+        "run_id": verification["run_id"],
+        "manifest_sha256": hashlib.sha256(serialized(manifest)).hexdigest(),
+    }
+
+
+def serving_pods(deployment, endpoint_slices, pods, expected_image):
+    spec = deployment["spec"]
+    expected_containers = [
+        item["name"] for item in spec["template"]["spec"]["containers"] if item["image"] == expected_image
+    ]
+    desired = spec.get("replicas", 1)
+    if len(expected_containers) != 1 or desired < 1:
+        raise RuntimeError("The production workload is not pinned to the exact image")
+    container_name, = expected_containers
+    selector = spec["selector"]["matchLabels"]
+    by_uid = {p["metadata"]["uid"]: p for p in pods}
+    observed = {}
+    for endpoints in endpoint_slices:
+        if endpoints["metadata"].get("labels", {}).get("kubernetes.io/service-name") != "assistant-rh-api":
+            raise RuntimeError("EndpointSlice does not belong to the production API Service")
+        for endpoint in endpoints["endpoints"]:
+            conditions = endpoint.get("conditions", {})
+            if conditions.get("terminating") is True or conditions.get("ready") is False:
+                continue
+            ref = endpoint.get("targetRef", {})
+            pod = by_uid.get(ref.get("uid"), {})
+            metadata = pod.get("metadata", {})
+            status = pod.get("status", {})
+            containers = [item for item in status.get("containerStatuses", []) if item["name"] == container_name]
+            if (
+                conditions.get("ready") is not True
+                or conditions.get("serving") is not True
+                or ref.get("kind") != "Pod"
+                or ref.get("namespace") != "assistant-rh-api"
+                or ref.get("name") != metadata.get("name")
+                or metadata.get("deletionTimestamp")
+                or not selector
+                or any(metadata.get("labels", {}).get(key) != value for key, value in selector.items())
+                or status.get("phase") != "Running"
+                or not any(c["type"] == "Ready" and c["status"] == "True" for c in status.get("conditions", []))
+                or len(containers) != 1
+                or containers[0].get("ready") is not True
+                or containers[0].get("imageID", "").removeprefix("docker-pullable://") != expected_image
+            ):
+                raise RuntimeError("A serving production endpoint is not a ready pod on the exact image")
+            observed[ref["uid"]] = {"name": ref["name"], "image": expected_image}
+    if len(observed) != desired:
+        raise RuntimeError("Production Service has not converged on all expected replicas")
+    return sorted(observed.values(), key=lambda item: item["name"])
+
+
+def validate_runtime_proof(proof, manifest):
+    scope = runtime_scope(manifest)
+    expected_image = manifest["api"]["repository"] + "@" + manifest["api"]["digest"]
+    if not isinstance(proof, dict):
+        raise RuntimeError("Invalid production runtime proof")
+    observations = proof.get("observed") or {}
+    pods = observations.get("serving_pods")
+    if (
+        set(proof) != {"schema", "kind", "scope", "observed", "validator", "checked_at"}
+        or proof.get("schema") != 1
+        or proof.get("kind") != RUNTIME_KIND
+        or proof.get("scope") != scope
+        or observations.get("flux_revision") != manifest["chart_version"] + "@" + manifest["chart_digest"]
+        or observations.get("helm_app_version") != manifest["source_sha"]
+        or observations.get("helm_tests_passed") is not True
+        or type(observations.get("ready_replicas")) is not int
+        or not isinstance(pods, list)
+        or not pods
+        or observations["ready_replicas"] != len(pods)
+        or any(not isinstance(pod, dict) or not re.fullmatch(r"[a-z0-9.-]+", pod.get("name", ""))
+               or pod.get("image") != expected_image for pod in pods)
+        or len({pod["name"] for pod in pods}) != len(pods)
+    ):
+        raise RuntimeError("Production runtime proof does not identify this exact healthy deployment")
+    return proof

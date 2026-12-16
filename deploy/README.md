@@ -22,7 +22,8 @@ Voir aussi [le fonctionnement Git](../docs/git_flow.md).
    Conversations : authentification, vraie réponse SSE et isolation des utilisateurs.
    Un `/healthz` seul ou une publication OCI ne suffit pas.
 5. Après validation du staging, le stable copie et rescane le digest exact de la
-   RC vers le registre production. Il exige sa propre preuve de rollout/recette.
+   RC vers le registre production. Pour une promotion confirmée via Hermes, le
+   workflow attend la preuve technique du rollout décrite ci-dessous.
    La production reste désactivée jusqu’à son provisionnement explicite.
 
 ## Première RC via Hermes
@@ -37,8 +38,23 @@ Le job GitHub hébergé signe le résultat. La release conserve
 `automated-staging-recipe.json` et `automated-staging-recipe.sigstore.json`.
 La reprise, le redéploiement et la sélection de la RC pour une promotion
 vérifient ces deux fichiers contre le manifeste exact et rejettent une preuve
-révoquée. La preuve du déploiement en production ou d’un nouveau redéploiement
-suit le circuit de confirmation propre à cette intervention.
+révoquée. Cette recette staging reste requise avant la promotion.
+
+## Clôture automatique de la promotion Hermes
+
+Après le GO QA et le clic du propriétaire, le relais attend le manifeste
+production du run exact. L’observateur, sur le réseau autorisé, lit la révision
+OCI Flux, l’historique et les tests Helm, les réplicas prêts et les pods
+réellement routés par le Service. Chaque pod doit servir le dépôt et le digest
+de l’API indiqués dans le manifeste. Le kubeconfig production est dédié à
+l’observation, avec TLS vérifié.
+
+Le relais publie `production-runtime.json` avec l’identité GitHub autorisée.
+Le workflow vérifie l’auteur, le run, la tentative et le manifeste exacts,
+puis marque le déploiement réussi. Hermes relaie le résultat dans le chat
+d’origine. Ces vérifications couvrent la version servie. La recette
+utilisateur authentifiée reste une opération distincte. Les tags opérateur
+historiques et redéploiements conservent leur procédure de preuve.
 
 Si la recette a réussi et que seul le job de signature a échoué, relancer ce
 job GitHub sur le run existant pendant la rétention de l’artefact (sept jours).

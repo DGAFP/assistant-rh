@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Trusted tag delivery coordinator. Cluster access is only needed by confirm."""
+"""Trusted tag delivery coordinator and deployment proof validation."""
 
 import argparse
 import hashlib
@@ -16,6 +16,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+from production_runtime import RUNTIME_ASSET, RUNTIME_KIND, runtime_scope, serving_pods, validate_runtime_proof
 from staging_recipe import (
     DELIVERY_WORKFLOW,
     DIGEST,
@@ -64,8 +65,8 @@ def api(path, data=None, method=None, binary=None, *, token=None):
         raise RuntimeError(f"GitHub request failed: HTTP {error.code} ({path})") from error
 
 
-def command(*args, cwd=None):
-    result = subprocess.run(args, cwd=cwd, text=True, capture_output=True, check=False)
+def command(*args, cwd=None, env=None):
+    result = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True, check=False)
     if result.returncode:
         raise RuntimeError(f"{args[0]} failed; publication was not confirmed")
     return result.stdout.strip()
@@ -254,7 +255,23 @@ def receipt(release, manifest, name=RECEIPT_ASSET):
     return proof
 
 
+def runtime_receipt(record, manifest):
+    runtime_scope(manifest)
+    if asset(record, "revocation.json"):
+        return None
+    found = asset(record, RUNTIME_ASSET)
+    validators = os.environ.get("RELEASE_VALIDATORS", "").split(",")
+    if not found or found["uploader"]["login"] not in validators or found["uploader"]["type"] != "User":
+        return None
+    proof = json.loads(download(record, RUNTIME_ASSET))
+    if proof.get("validator") != found["uploader"]["login"]:
+        raise RuntimeError("The runtime proof validator is not its GitHub uploader")
+    return validate_runtime_proof(proof, manifest)
+
+
 def delivery_validation(record, manifest, proof_name=RECEIPT_ASSET):
+    if manifest.get("runtime_verification"):
+        return runtime_receipt(record, manifest) if proof_name == RECEIPT_ASSET else None
     if not manifest.get("prepared_candidate"):
         return receipt(record, manifest, proof_name)
     if proof_name != RECEIPT_ASSET or asset(record, "revocation.json"):
@@ -506,7 +523,7 @@ def publish(prepared=None):
             raise RuntimeError("Existing release differs from the authorized candidate")
         if prepared:
             raise RuntimeError("The first staging RC already has a published manifest")
-        if receipt(record, manifest, proof_name):
+        if delivery_validation(record, manifest, proof_name):
             complete(manifest)
             sys.stdout.write("This delivery has already been validated.\n")
             return
@@ -573,6 +590,10 @@ def publish(prepared=None):
         supersedes_deployment_id=previous,
         delivery_key=key,
     )
+    if pin:
+        manifest["runtime_verification"] = {
+            "kind": RUNTIME_KIND, "marker": pin["marker"], "run_id": int(os.environ["GITHUB_RUN_ID"]),
+        }
     manifest["chart_source_tree"] = command("git", "rev-parse", "HEAD:deploy/api", cwd="source")
     manifest["values_sha256"] = hashlib.sha256(values.read_bytes()).hexdigest()
     for name in ("api",):
@@ -739,7 +760,8 @@ def publish(prepared=None):
     if not DIGEST.fullmatch(manifest["chart_digest"]):
         raise RuntimeError("Invalid chart digest")
     upload(record, manifest_name, serialized(manifest))
-    sys.stdout.write(f"Published {tag}; deployment {active['id']} awaits observed Flux state and recipe proof.\n")
+    wait_for = "Flux, Helm and serving image evidence" if manifest.get("runtime_verification") else "Flux state and recipe proof"
+    sys.stdout.write(f"Published {tag}; deployment {active['id']} awaits {wait_for}.\n")
     if prepared:
         return manifest
     wait_for_receipt(record, manifest, proof_name)
@@ -748,11 +770,17 @@ def publish(prepared=None):
 def wait_for_receipt(record, manifest, proof_name=RECEIPT_ASSET):
     deadline = time.monotonic() + 1800
     while time.monotonic() < deadline:
-        if receipt(record, manifest, proof_name):
+        if delivery_validation(record, manifest, proof_name):
             complete(manifest)
-            sys.stdout.write("Observed deployment and authenticated recipe validated.\n")
+            message = (
+                "Production Flux, Helm and serving image verified."
+                if manifest.get("runtime_verification") else "Observed deployment and authenticated recipe validated."
+            )
+            sys.stdout.write(message + "\n")
             return
         time.sleep(20)
+    if manifest.get("runtime_verification"):
+        raise RuntimeError("Production runtime proof missing; delivery remains active until reconciliation")
     raise RuntimeError("Recipe proof missing; delivery remains active until operator reconciliation")
 
 
@@ -797,12 +825,35 @@ def release_kubectl(expected_server, kubeconfig, kubectl_bin, *, require_tls=Fal
     return kubectl
 
 
-def observe_manifest(manifest, kubeconfig, kubectl_bin="kubectl"):
+def observe_manifest(manifest, kubeconfig, kubectl_bin="kubectl", *, runtime_only=False):
     prepared = manifest.get("prepared_candidate")
-    kubectl = release_kubectl(manifest["cluster_server"], kubeconfig, kubectl_bin, require_tls=bool(prepared))
+    strict = bool(prepared or runtime_only)
+    if runtime_only:
+        if manifest["target"] != "production":
+            raise RuntimeError("Production observation requires a production manifest")
+        # kubectl does not need the GitHub credential used to publish the proof.
+        kube_env = {key: value for key, value in os.environ.items() if key in {"PATH", "HOME", "LANG"}}
+
+        def execute(*args):
+            return command(*args, env=kube_env)
+
+        kubectl = [kubectl_bin, "--kubeconfig", kubeconfig, "--request-timeout=12s"]
+        view = json.loads(execute(*kubectl, "config", "view", "--minify", "-o", "json"))
+        cluster = view["clusters"][0]["cluster"]
+        if (
+            cluster.get("server") != manifest["cluster_server"]
+            or cluster.get("insecure-skip-tls-verify", False)
+            or cluster.get("proxy-url")
+            or cluster.get("tls-server-name")
+            or set(view["users"][0]["user"]) != {"token"}
+        ):
+            raise RuntimeError("Production observation requires a scoped token and verified TLS to the delivery cluster")
+    else:
+        kubectl = release_kubectl(manifest["cluster_server"], kubeconfig, kubectl_bin, require_tls=strict)
+        execute = command
 
     def read(kind, name, namespace="assistant-rh-api"):
-        return json.loads(command(*kubectl, "-n", namespace, "get", kind, name, "-o", "json"))
+        return json.loads(execute(*kubectl, "-n", namespace, "get", kind, name, "-o", "json"))
 
     source = read("ocirepository", "assistant-rh-api-delivery")
     helm = read("helmrelease", "assistant-rh-api")
@@ -832,7 +883,7 @@ def observe_manifest(manifest, kubeconfig, kubectl_bin="kubectl"):
         spec, status = deployment["spec"], deployment["status"]
         desired = spec.get("replicas", 1)
         if (
-            (prepared and desired < 1)
+            (strict and desired < 1)
             or status.get("observedGeneration") != deployment["metadata"]["generation"]
             or status.get("updatedReplicas", 0) != desired
             or status.get("readyReplicas", 0) != desired
@@ -842,9 +893,19 @@ def observe_manifest(manifest, kubeconfig, kubectl_bin="kubectl"):
         images = [c["image"] for c in spec["template"]["spec"]["containers"]]
         if not any(image.split("@")[-1] == manifest[name]["digest"] for image in images):
             raise RuntimeError("Observed image differs from the recipe candidate")
-        if prepared and manifest[name]["repository"] + "@" + manifest[name]["digest"] not in images:
-            raise RuntimeError("The staging workload image is not pinned to the reviewed candidate")
+        if strict and manifest[name]["repository"] + "@" + manifest[name]["digest"] not in images:
+            raise RuntimeError("The workload image is not pinned to the reviewed candidate")
         observed[name] = images
+    if runtime_only:
+        slices = read("endpointslices", "-l=kubernetes.io/service-name=assistant-rh-api")["items"]
+        pods = read("pods", "-l=app=assistant-rh-api")["items"]
+        return {
+            "flux_revision": expected_revision,
+            "helm_app_version": history["appVersion"],
+            "helm_tests_passed": True,
+            "ready_replicas": desired,
+            "serving_pods": serving_pods(deployment, slices, pods, manifest["api"]["repository"] + "@" + manifest["api"]["digest"]),
+        }
     conversations = {}
     for name in ("backend", "frontend"):
         dependency = read("deployment", "conversations-" + name, "conversations")
@@ -873,6 +934,8 @@ def confirm(args):
     record = release_for(args.tag)
     _, manifest_name, proof_name = delivery_assets(args.delivery_id)
     manifest = read_manifest(record, manifest_name)
+    if manifest.get("runtime_verification"):
+        raise RuntimeError("This production delivery requires the automatic Flux, Helm and image verification")
     if manifest.get("prepared_candidate"):
         raise RuntimeError("This first staging RC requires the protected workflow recipe")
     recipe_bytes = Path(args.recipe).read_bytes()
@@ -906,6 +969,59 @@ def confirm(args):
     sys.stdout.write("Flux, rollout and authenticated recipe proof recorded.\n")
 
 
+def record_production_runtime(args):
+    record = release_for(args.tag)
+    manifest = read_manifest(record)
+    scope = runtime_scope(manifest)
+    if (
+        scope["marker"] != args.marker
+        or scope["run_id"] != args.run_id
+        or scope["deployment_id"] != args.deployment_id
+        or resolve_tag(args.tag) != scope["source_sha"]
+        or asset(record, "revocation.json")
+    ):
+        raise RuntimeError("Production runtime observation does not match the confirmed delivery")
+    validator = api("/user")["login"]
+    if validator not in os.environ.get("RELEASE_VALIDATORS", "").split(","):
+        raise RuntimeError("This identity is not a configured production validator")
+    if runtime_receipt(record, manifest):
+        return
+    deployment = api(f"deployments/{args.deployment_id}")
+    payload = deployment["payload"]
+    if (
+        deployment["environment"] != "kapsule-production"
+        or deployment["sha"] != scope["source_sha"]
+        or deployment["ref"] != scope["tag"]
+        or payload.get("coordinator") != "tagged-release-v1"
+        or payload.get("delivery_key") != "release"
+        or payload.get("production_promotion_marker") != scope["marker"]
+        or payload.get("production_promotion_run_id") != scope["run_id"]
+    ):
+        raise RuntimeError("Production deployment does not match the confirmed runtime observation")
+    run = api(f"actions/runs/{args.run_id}")
+    if (
+        run["status"] != "in_progress"
+        or run["event"] != "workflow_run"
+        or run["head_branch"] != "main"
+        or run["head_sha"] != scope["definition_sha"]
+        or run["path"] != ".github/workflows/tagged-release.yml"
+        or run["repository"]["full_name"] != REPOSITORY
+        or run["head_repository"]["full_name"] != REPOSITORY
+    ):
+        raise RuntimeError("Production runtime proof requires the active trusted delivery workflow")
+    proof = {
+        "schema": 1,
+        "kind": RUNTIME_KIND,
+        "scope": scope,
+        "observed": observe_manifest(manifest, args.kubeconfig, args.kubectl, runtime_only=True),
+        "validator": validator,
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+    }
+    validate_runtime_proof(proof, manifest)
+    upload(record, RUNTIME_ASSET, serialized(proof))
+    sys.stdout.write("Production Flux, Helm and serving image proof recorded.\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
@@ -919,10 +1035,17 @@ def main():
     attest = commands.add_parser("attest-staging-recipe")
     for name in ("tag", "proof", "bundle"):
         attest.add_argument("--" + name, required=True)
+    runtime = commands.add_parser("record-production-runtime")
+    for name in ("tag", "marker", "kubeconfig"):
+        runtime.add_argument("--" + name, required=True)
+    runtime.add_argument("--run-id", type=int, required=True)
+    runtime.add_argument("--deployment-id", type=int, required=True)
+    runtime.add_argument("--kubectl", default="kubectl")
     args = parser.parse_args()
     {
         "plan": plan, "publish": publish, "confirm": lambda: confirm(args),
         "attest-staging-recipe": lambda: record_staging_recipe(args),
+        "record-production-runtime": lambda: record_production_runtime(args),
     }[args.command]()
 
 
