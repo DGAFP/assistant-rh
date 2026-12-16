@@ -106,6 +106,7 @@ def resolve_tag(tag):
 
 
 HERMES_FIRST_RC_TAG = "Assistant RH Hermes staging first RC v1"
+HERMES_PRODUCTION_TAG = "Assistant RH Hermes production promotion v1"
 
 
 def managed_staging_tag(tag):
@@ -308,6 +309,60 @@ def find_candidate(tag, sha):
     raise RuntimeError("No validated RC of this version exists on the stable tag's exact commit")
 
 
+def pinned_production_candidate(tag, sha):
+    ref = api("git/ref/tags/" + urllib.parse.quote(tag, safe=""))
+    obj = ref["object"]
+    if obj["type"] != "tag":
+        return None
+    annotated = api("git/tags/" + obj["sha"])
+    header, _, raw = annotated["message"].partition("\n")
+    if header != HERMES_PRODUCTION_TAG:
+        return None
+    pin = json.loads(raw)
+    version, _ = classify(tag)
+    fields = {
+        "api_digest",
+        "candidate",
+        "candidate_manifest_sha256",
+        "definition_sha",
+        "intent_digest",
+        "marker",
+        "source_sha",
+        "tag",
+        "workflow_blob",
+    }
+    if (
+        set(pin) != fields
+        or pin["tag"] != tag
+        or pin["source_sha"] != sha
+        or annotated["tag"] != tag
+        or annotated["object"]["type"] != "commit"
+        or annotated["object"]["sha"] != sha
+        or not DIGEST.fullmatch(pin["api_digest"])
+        or not DIGEST.fullmatch(pin["intent_digest"])
+        or not re.fullmatch(r"[a-f0-9]{64}", pin["candidate_manifest_sha256"])
+        or not re.fullmatch(r"[a-f0-9]{32}", pin["marker"])
+        or classify(pin["candidate"]) != (version, "staging")
+        or pin["definition_sha"] != os.environ["GITHUB_SHA"]
+        or not SHA.fullmatch(pin["workflow_blob"])
+    ):
+        raise RuntimeError("Protected production tag does not match the authorized promotion")
+    workflow = api(f"contents/.github/workflows/tagged-release.yml?ref={pin['definition_sha']}")
+    if not workflow or workflow["sha"] != pin["workflow_blob"]:
+        raise RuntimeError("The authorized production workflow definition changed")
+    record = release_for(pin["candidate"])
+    manifest = read_manifest(record)
+    if (
+        manifest["source_sha"] != sha
+        or manifest["api"]["digest"] != pin["api_digest"]
+        or hashlib.sha256(serialized(manifest)).hexdigest() != pin["candidate_manifest_sha256"]
+        or not manifest.get("prepared_candidate")
+        or not delivery_validation(record, manifest)
+    ):
+        raise RuntimeError("The pinned staging candidate or its signed recipe no longer matches")
+    return manifest, pin
+
+
 def next_chart_version(tags):
     versions = [tuple(map(int, t.split("."))) for t in tags if re.fullmatch(r"0\.[0-9]+\.[0-9]+", t)]
     return f"0.{max((v[1] for v in versions), default=0) + 1}.0"
@@ -401,12 +456,16 @@ def publish(prepared=None):
     values = Path("source/deploy/api/" + target + ".yaml")
     if not values.is_file():
         raise RuntimeError("Reviewed environment values are missing: " + str(values))
+    promotion = pinned_production_candidate(tag, sha) if target == "production" and not recovery else None
+    pinned, pin = promotion if promotion else (None, None)
     record = release_for(tag, create=not recovery)
     reserved = download(record, plan_name)
     reservation = json.loads(reserved) if reserved is not None else None
     reserved_candidate = reservation.get("prepared_candidate") if reservation else None
     if prepared and reservation and reserved_candidate != prepared:
         raise RuntimeError("Delivery reservation belongs to a different route or candidate")
+    if pinned and reservation and reservation.get("candidate_manifest") != pinned:
+        raise RuntimeError("Production reservation differs from the authorized candidate")
     saved = download(record, manifest_name)
     if reserved_candidate and not prepared:
         if recovery or saved is None:
@@ -425,6 +484,8 @@ def publish(prepared=None):
         return
     if prepared:
         candidate = {"tag": None, "api": {"repository": prepared["image"], "digest": prepared["digest"]}}
+    elif pinned:
+        candidate = pinned
     elif reservation and reservation.get("candidate_manifest"):
         original = reservation["candidate_manifest"]
         candidate_record = release_for(original["tag"])
@@ -441,6 +502,8 @@ def publish(prepared=None):
         manifest = read_manifest(record, manifest_name)
         if manifest["source_sha"] != sha or manifest["registry"] != registry or manifest["cluster_server"] != server:
             raise RuntimeError("Existing release points at another source commit")
+        if pinned and manifest.get("candidate_manifest") != pinned:
+            raise RuntimeError("Existing release differs from the authorized candidate")
         if prepared:
             raise RuntimeError("The first staging RC already has a published manifest")
         if receipt(record, manifest, proof_name):
@@ -477,6 +540,8 @@ def publish(prepared=None):
         ):
             raise RuntimeError("Delivery reservation changed")
     own_deployment = active and active["payload"].get("tag") == tag and active["payload"].get("delivery_key", "release") == key
+    if own_deployment and pin and active["payload"].get("production_promotion_marker") != pin["marker"]:
+        raise RuntimeError("Existing production deployment belongs to another promotion")
     previous = (active["payload"].get("recovery_of") if own_deployment else active["id"]) if active and recovery else None
     if not own_deployment:
         deployment = api(
@@ -493,6 +558,9 @@ def publish(prepared=None):
                     "delivery_key": key,
                     "recovery_of": previous,
                     **({"staging_recipe_run_id": int(os.environ["GITHUB_RUN_ID"])} if prepared else {}),
+                    **(
+                        {"production_promotion_marker": pin["marker"], "production_promotion_run_id": int(os.environ["GITHUB_RUN_ID"])} if pin else {}
+                    ),
                 },
             },
         )
