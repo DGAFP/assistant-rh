@@ -211,6 +211,63 @@ class ReleaseTest(unittest.TestCase):
         resource["status"]["conditions"].append({"type": "Reconciling", "status": "True"})
         self.assertFalse(delivery.ready(resource))
 
+    @patch.object(delivery, "delivery_validation", return_value=True)
+    @patch.object(delivery, "read_manifest")
+    @patch.object(delivery, "api")
+    def test_promotion_rejects_changes_to_the_pinned_candidate_or_workflow(self, api, read_manifest, validation):
+        candidate = manifest()
+        candidate["prepared_candidate"] = {"digest": DIGEST}
+        read_manifest.return_value = candidate
+        tag = "v0.1.0"
+        definition = "d" * 40
+        workflow_blob = "f" * 40
+        pin = {
+            "api_digest": DIGEST,
+            "candidate": candidate["tag"],
+            "candidate_manifest_sha256": hashlib.sha256(delivery.serialized(candidate)).hexdigest(),
+            "definition_sha": definition,
+            "intent_digest": "sha256:" + "e" * 64,
+            "marker": "0" * 32,
+            "source_sha": SHA,
+            "tag": tag,
+            "workflow_blob": workflow_blob,
+        }
+        annotation = {
+            "tag": tag,
+            "object": {"type": "commit", "sha": SHA},
+            "message": f"{delivery.HERMES_PRODUCTION_TAG}\n{json.dumps(pin)}",
+        }
+        record = {"tag_name": candidate["tag"]}
+        workflow = {"sha": workflow_blob}
+        responses = {
+            f"git/ref/tags/{tag}": {"object": {"type": "tag", "sha": "c" * 40}},
+            "git/tags/" + "c" * 40: annotation,
+            f"contents/.github/workflows/tagged-release.yml?ref={definition}": workflow,
+            f"releases/tags/{candidate['tag']}": record,
+        }
+        api.side_effect = responses.__getitem__
+
+        with patch.dict(os.environ, GITHUB_SHA=definition):
+            self.assertEqual(delivery.pinned_production_candidate(tag, SHA), (candidate, pin))
+            validation.assert_called_once_with(record, candidate)
+
+            validation.return_value = None
+            with self.assertRaisesRegex(RuntimeError, "signed recipe no longer matches"):
+                delivery.pinned_production_candidate(tag, SHA)
+            validation.return_value = True
+
+            read_manifest.return_value = {**candidate, "chart_version": "0.75.0"}
+            with self.assertRaisesRegex(RuntimeError, "pinned staging candidate"):
+                delivery.pinned_production_candidate(tag, SHA)
+
+            workflow["sha"] = "9" * 40
+            with self.assertRaisesRegex(RuntimeError, "workflow definition changed"):
+                delivery.pinned_production_candidate(tag, SHA)
+
+        with patch.dict(os.environ, GITHUB_SHA="8" * 40):
+            with self.assertRaisesRegex(RuntimeError, "does not match the authorized promotion"):
+                delivery.pinned_production_candidate(tag, SHA)
+
     @patch.object(delivery, "wait_for_receipt")
     @patch.object(delivery, "existing_digest", return_value=None)
     @patch.object(delivery, "upload")
@@ -240,6 +297,13 @@ class ReleaseTest(unittest.TestCase):
     ):
         candidate.return_value = manifest()
         calls = []
+
+        def github_response(path, data=None):
+            if path == "git/ref/tags/v0.1.0":
+                return {"object": {"type": "commit", "sha": SHA}}
+            return {"id": 7}
+
+        api.side_effect = github_response
 
         def execute(*args, **kwargs):
             calls.append(args)
