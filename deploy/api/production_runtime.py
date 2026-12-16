@@ -12,6 +12,7 @@ RUNTIME_KIND = "assistant-rh.production.runtime.v1"
 def runtime_scope(manifest):
     verification = manifest.get("runtime_verification") or {}
     version = TAG.fullmatch(manifest.get("tag", ""))
+    approved_digest = verification.get("api_digest", "")
     if (
         manifest.get("target") != "production"
         or not version
@@ -26,7 +27,9 @@ def runtime_scope(manifest):
         or not SHA.fullmatch(manifest.get("source_sha", ""))
         or not SHA.fullmatch(manifest.get("definition_sha", ""))
         or not DIGEST.fullmatch(manifest.get("chart_digest", ""))
-        or not DIGEST.fullmatch(manifest["api"]["digest"])
+        or not DIGEST.fullmatch(approved_digest)
+        or manifest["api"]["digest"] != approved_digest
+        or manifest["candidate_manifest"]["api"]["digest"] != approved_digest
         or manifest["api"]["repository"] != manifest["registry"] + "/assistant-rh-api"
     ):
         raise RuntimeError("Invalid production runtime-verification manifest")

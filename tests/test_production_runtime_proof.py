@@ -17,6 +17,7 @@ def release(monkeypatch):
 @pytest.fixture
 def promotion(release):
     registry = "rg.fr-par.scw.cloud/assistant-rh-production"
+    digest = "sha256:" + "d" * 64
     manifest = {
         "tag": "v0.15.4",
         "target": "production",
@@ -26,9 +27,10 @@ def promotion(release):
         "chart_digest": "sha256:" + "c" * 64,
         "chart_version": "0.5.0",
         "registry": registry,
-        "api": {"repository": registry + "/assistant-rh-api", "digest": "sha256:" + "d" * 64},
+        "api": {"repository": registry + "/assistant-rh-api", "digest": digest},
+        "candidate_manifest": {"api": {"digest": digest}},
         "deployment_id": 42,
-        "runtime_verification": {"kind": release.RUNTIME_KIND, "marker": "e" * 32, "run_id": 100},
+        "runtime_verification": {"kind": release.RUNTIME_KIND, "marker": "e" * 32, "run_id": 100, "api_digest": digest},
     }
     image = manifest["api"]["repository"] + "@" + manifest["api"]["digest"]
     proof = {
@@ -89,6 +91,15 @@ def test_technical_receipt_does_not_replace_staging_recipe(monkeypatch, release,
     marker = object()
     monkeypatch.setattr(release, "receipt", lambda *args: marker)
     assert release.delivery_validation({}, staging) is marker
+
+
+@pytest.mark.parametrize("asset", ["api", "candidate_manifest"])
+def test_runtime_scope_rejects_digest_different_from_the_confirmed_digest(release, promotion, asset):
+    manifest, _, _ = promotion
+    image = manifest["api"] if asset == "api" else manifest["candidate_manifest"]["api"]
+    image["digest"] = "sha256:" + "f" * 64
+    with pytest.raises(RuntimeError, match="Invalid production"):
+        release.runtime_scope(manifest)
 
 
 def test_proof_tracks_pods_that_receive_traffic(release, promotion):

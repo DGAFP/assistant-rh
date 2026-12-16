@@ -592,7 +592,10 @@ def publish(prepared=None):
     )
     if pin:
         manifest["runtime_verification"] = {
-            "kind": RUNTIME_KIND, "marker": pin["marker"], "run_id": int(os.environ["GITHUB_RUN_ID"]),
+            "kind": RUNTIME_KIND,
+            "marker": pin["marker"],
+            "run_id": int(os.environ["GITHUB_RUN_ID"]),
+            "api_digest": pin["api_digest"],
         }
     manifest["chart_source_tree"] = command("git", "rev-parse", "HEAD:deploy/api", cwd="source")
     manifest["values_sha256"] = hashlib.sha256(values.read_bytes()).hexdigest()
