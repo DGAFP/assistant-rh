@@ -64,6 +64,8 @@ def serving_pods(deployment, endpoint_slices, pods, expected_image):
         for endpoint in endpoints["endpoints"]:
             conditions = endpoint.get("conditions", {})
             if conditions.get("terminating") is True or conditions.get("ready") is False:
+                if conditions.get("serving") is not False:
+                    raise RuntimeError("An unready or terminating production endpoint may still serve traffic")
                 continue
             ref = endpoint.get("targetRef", {})
             pod = by_uid.get(ref.get("uid"), {})

@@ -68,18 +68,27 @@ et le kubeconfig de lecture de production, effectuer le contrôle à blanc.
 
 ```bash
 export GH_TOKEN="$(gh auth token)"
-export RELEASE_VALIDATORS="$(gh variable get RELEASE_VALIDATORS -R DGAFP/assistant-rh)"
 python3 deploy/api/release.py confirm-production \
   --tag "$TAG" --deployment-id "$DEPLOYMENT_ID" --kubeconfig "$KUBECONFIG_PROD"
 ```
 
 Pour un redéploiement, ajouter `--delivery-id` suivi du numéro de run.
-Le numéro de déploiement est celui de GitHub Deployments. Après autorisation,
+Le numéro de déploiement est celui de GitHub Deployments. La commande lit
+`RELEASE_VALIDATORS` dans les variables du dépôt via GitHub. Si cette lecture
+échoue, la clôture est refusée. Après autorisation,
 `--publish` enregistre la preuve technique, vérifie son auteur et son contenu,
 puis clôt le déploiement existant, même si le job a expiré. Le résultat
 historique du job reste inchangé. En cas de perte de réponse, vérifier le
 statut avant de reprendre la même commande. Une preuve existante est relue
-sans remplacement. Les anciens reçus restent lisibles pour les retours arrière.
+sans remplacement. Si le succès a déjà été enregistré, seules les inactivations
+manquantes des déploiements précédents sont reprises.
+
+Le workflow et la commande revérifient la preuve d’origine et sa révocation
+avant de clôturer, y compris si l’autre processus a déjà observé un succès.
+GitHub ne fournit pas de transaction entre un asset et un statut. Une révocation
+postérieure au dernier contrôle invalide la preuve pour les validations futures
+et impose une réconciliation du statut déjà publié. Les anciens reçus restent
+lisibles pour les retours arrière.
 
 Si la recette a réussi et que seul le job de signature a échoué, relancer ce
 job GitHub sur le run existant pendant la rétention de l’artefact (sept jours).

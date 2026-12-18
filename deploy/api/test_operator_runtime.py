@@ -33,7 +33,10 @@ class OperatorRuntimeTest(unittest.TestCase):
         self.assets = {}
         self.author = "operator"
         self.start(patch.dict(os.environ, RELEASE_VALIDATORS="operator"))
-        self.stub("api", side_effect={"/user": {"login": "operator"}, "deployments/42/statuses?per_page=1": [{"state": "success"}]}.__getitem__)
+        self.policy = {"name": "RELEASE_VALIDATORS", "value": "operator"}
+        self.status = {42: "in_progress", 41: "in_progress", 40: "in_progress"}
+        self.retired = []
+        self.stub("api", side_effect=self.github)
         self.stub("release_for", side_effect=lambda name: name)
         self.stub("read_manifest", side_effect=lambda name, *args: self.manifest if name == tag else self.rc)
         self.stub("resolve_tag", return_value=sha)
@@ -44,7 +47,26 @@ class OperatorRuntimeTest(unittest.TestCase):
         self.stub("asset", side_effect=lambda _, name: {"uploader": {"login": self.author, "type": "User"}} if name in self.assets else None)
         self.stub("download", side_effect=lambda _, name: self.assets.get(name))
         self.stub("upload", side_effect=lambda _, name, data: self.assets.setdefault(name, data))
-        self.stub("complete")
+        self.stub("complete", wraps=release.complete)
+
+    def github(self, path, data=None):
+        if path == "/user":
+            return {"login": "operator"}
+        if path == "actions/variables/RELEASE_VALIDATORS":
+            return self.policy
+        if path == "deployments/42":
+            return self.active
+        if path in ("deployments/41", "deployments/40"):
+            return dict(environment="kapsule-production",
+                        payload=dict(coordinator="tagged-release-v1", recovery_of=40 if path.endswith("41") else None))
+        _, number, operation = path.split("/")
+        key = int(number)
+        if operation == "statuses?per_page=1":
+            return [{"state": self.status[key]}]
+        self.assertEqual(operation, "statuses")
+        self.status[key] = data["state"]
+        if data["state"] == "inactive":
+            self.retired.append(key)
 
     def start(self, patcher):
         self.addCleanup(patcher.stop)
@@ -139,17 +161,79 @@ class OperatorRuntimeTest(unittest.TestCase):
         release.complete.assert_not_called()
 
     def test_workflow_can_close_while_asset_is_being_verified(self):
-        release.active_deployment.side_effect = [self.active, self.active, None]
+        def concurrent_success(_, name, data):
+            self.assets[name] = data
+            self.status[42] = "success"
+
+        release.upload.side_effect = concurrent_success
         release.confirm_production(self.args)
         release.upload.assert_called_once()
         release.complete.assert_not_called()
 
     def test_concurrent_failure_is_not_reported_as_success(self):
-        release.active_deployment.side_effect = [self.active, self.active, None]
-        release.api.side_effect = lambda path: {"login": "operator"} if path == "/user" else [{"state": "failure"}]
+        def concurrent_failure(_, name, data):
+            self.assets[name] = data
+            self.status[42] = "failure"
+
+        release.upload.side_effect = concurrent_failure
         with self.assertRaises(RuntimeError):
             release.confirm_production(self.args)
         release.complete.assert_not_called()
+
+    def test_local_validator_list_cannot_authorize(self):
+        for value in ("", "another-user"):
+            self.policy["value"] = value
+            with self.assertRaises(RuntimeError):
+                release.confirm_production(self.args)
+        release.observe_manifest.assert_not_called()
+        release.complete.assert_not_called()
+
+    def test_workflow_and_operator_reject_origin_revoked_after_upload(self):
+        def revoke(_, name, data):
+            self.assets[name] = data
+            release.receipt.side_effect = None
+            release.receipt.return_value = None
+
+        release.upload.side_effect = revoke
+        with self.assertRaisesRegex(RuntimeError, "Original delivery"):
+            release.confirm_production(self.args)
+        with self.assertRaisesRegex(RuntimeError, "Original delivery"):
+            release.wait_for_receipt(self.args.tag, self.manifest)
+        self.status[42] = "success"
+        with self.assertRaisesRegex(RuntimeError, "Original delivery"):
+            release.confirm_production(self.args)
+        release.complete.assert_not_called()
+
+    def test_retry_after_success_retires_only_remaining_predecessor(self):
+        self.manifest["supersedes_deployment_id"] = self.active["payload"]["recovery_of"] = 41
+
+        def interrupted(path, data=None):
+            if path == "deployments/40/statuses":
+                raise TimeoutError
+            return self.github(path, data)
+
+        release.api.side_effect = interrupted
+        with self.assertRaises(TimeoutError):
+            release.confirm_production(self.args)
+        self.assertEqual(self.status[42], "success")
+        self.assertEqual(self.retired, [41])
+        release.api.side_effect = self.github
+        release.confirm_production(self.args)
+        release.confirm_production(self.args)
+        self.assertEqual(self.retired, [41, 40])
+        release.complete.assert_called_once()
+        release.upload.assert_called_once()
+        release.observe_manifest.assert_called_once()
+
+    def test_terminating_or_unready_endpoint_still_serving_is_not_ignored(self):
+        image = self.observed["serving_pods"][0]["image"]
+        workload = {"spec": {"template": {"spec": {"containers": [{"name": "api", "image": image}]}},
+                             "selector": {"matchLabels": {"app": "api"}}}}
+        for conditions in ({"terminating": True, "serving": True}, {"ready": False, "serving": True}):
+            endpoints = [{"metadata": {"labels": {"kubernetes.io/service-name": "assistant-rh-api"}},
+                          "endpoints": [{"conditions": conditions}]}]
+            with self.assertRaisesRegex(RuntimeError, "still serve"):
+                release.serving_pods(workload, endpoints, [], image)
 
     def test_new_operator_delivery_never_uses_legacy_receipt(self):
         self.manifest["operator_runtime"] = release.OPERATOR_KIND

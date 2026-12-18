@@ -291,8 +291,14 @@ def delivery_validation(record, manifest, proof_name=RECEIPT_ASSET):
             return None
         # Older, already validated releases remain eligible for rollback.
         technical = read_runtime_asset(record, manifest, proof_name, validate_operator_proof)
-        if technical or "operator_runtime" in manifest:
+        if technical:
+            # Both resume and the waiting workflow must check the origin at consumption.
+            verify_origin(manifest)
+            if asset(record, proof_name.replace(RECEIPT_ASSET, "revocation.json")):
+                raise RuntimeError("The production proof was revoked during validation")
             return technical
+        if "operator_runtime" in manifest:
+            return None
         return receipt(record, manifest, proof_name)
     if not manifest.get("prepared_candidate"):
         return receipt(record, manifest, proof_name)
@@ -816,6 +822,10 @@ def complete(manifest):
         f"deployments/{manifest['deployment_id']}/statuses",
         {"state": "success", "auto_inactive": False},
     )
+    retire_predecessors(manifest)
+
+
+def retire_predecessors(manifest):
     previous = manifest.get("supersedes_deployment_id")
     seen = {manifest["deployment_id"]}
     while previous:
@@ -826,10 +836,18 @@ def complete(manifest):
         payload = deployment.get("payload") or {}
         if payload.get("coordinator") != "tagged-release-v1":
             raise RuntimeError("Unexpected predecessor in deployment recovery chain")
-        api(
-            f"deployments/{previous}/statuses",
-            {"state": "inactive", "auto_inactive": False},
-        )
+        if manifest.get("target") and deployment["environment"] != "kapsule-" + manifest["target"]:
+            raise RuntimeError("Deployment recovery chain crosses environments")
+        statuses = api(f"deployments/{previous}/statuses?per_page=1")
+        if not statuses or statuses[0]["state"] != "inactive":
+            api(
+                f"deployments/{previous}/statuses",
+                {"state": "inactive", "auto_inactive": False},
+            )
+            if manifest.get("target") == "production":
+                current = api(f"deployments/{previous}/statuses?per_page=1")
+                if not current or current[0]["state"] != "inactive":
+                    raise RuntimeError("Could not verify retirement of the previous deployment")
         previous = payload.get("recovery_of")
 
 
@@ -996,7 +1014,34 @@ def confirm(args):
     sys.stdout.write("Flux, rollout and authenticated recipe proof recorded.\n")
 
 
-def check_operator_delivery(record, manifest, args, *, allow_completed=False):
+def verify_origin(manifest):
+    candidate = manifest["candidate_manifest"]
+    original = release_for(candidate["tag"])
+    if (
+        resolve_tag(candidate["tag"]) != manifest["source_sha"]
+        or read_manifest(original) != candidate
+        or not delivery_validation(original, candidate)
+    ):
+        raise RuntimeError("Original delivery evidence is missing, changed or revoked")
+    # Recheck after attestation verification, which may take several seconds.
+    if asset(original, "revocation.json"):
+        raise RuntimeError("Original delivery evidence was revoked")
+
+
+def operator_validator():
+    # The caller cannot supply the allow-list used by the operator CLI. The
+    # workflow reads the same repository variable from its protected context.
+    policy = api("actions/variables/RELEASE_VALIDATORS")
+    if not policy or policy.get("name") != "RELEASE_VALIDATORS" or not policy.get("value"):
+        raise RuntimeError("Missing GitHub validator policy")
+    validator = api("/user")["login"]
+    if validator not in policy["value"].split(","):
+        raise RuntimeError("This identity is not a configured production validator")
+    os.environ["RELEASE_VALIDATORS"] = policy["value"]
+    return validator
+
+
+def check_operator_delivery(record, manifest, args):
     _, manifest_name, proof_name = delivery_assets(args.delivery_id)
     if (
         manifest["delivery_key"] != args.delivery_id
@@ -1007,33 +1052,31 @@ def check_operator_delivery(record, manifest, args, *, allow_completed=False):
         or asset(record, proof_name)
     ):
         raise RuntimeError("Production delivery changed, revoked or already receipted")
-    deployment = active_deployment("production", args.tag, args.delivery_id)
-    if not deployment and allow_completed:
-        # The waiting workflow can consume the asset before the operator reads it back.
-        statuses = api(f"deployments/{args.deployment_id}/statuses?per_page=1")
-        if statuses and statuses[0]["state"] == "success":
-            return False
+    statuses = api(f"deployments/{args.deployment_id}/statuses?per_page=1")
+    if not statuses or statuses[0]["state"] not in {"in_progress", "success"}:
+        raise RuntimeError("Unexpected deployment status")
+    closed = statuses[0]["state"] == "success"
+    # A previous attempt may have posted success before retiring the chain.
+    # An unfinished predecessor could then be returned by active_deployment.
+    deployment = (api(f"deployments/{args.deployment_id}") if closed
+                  else active_deployment("production", args.tag, args.delivery_id))
     payload = (deployment or {}).get("payload") or {}
     if (
         not deployment or deployment["id"] != args.deployment_id
         or deployment["ref"] != args.tag or deployment["sha"] != manifest["source_sha"]
         or deployment["environment"] != "kapsule-production"
         or deployment["creator"]["login"] != "github-actions[bot]"
+        or payload.get("tag") != args.tag or payload.get("coordinator") != "tagged-release-v1"
         or payload.get("delivery_key") != args.delivery_id
         or payload.get("recovery_of") != manifest.get("supersedes_deployment_id")
         or "production_promotion_marker" in payload or "production_promotion_run_id" in payload
         or (args.delivery_id == "release" and pinned_production_candidate(args.tag, manifest["source_sha"]))
     ):
         raise RuntimeError("Expected the active operator deployment, outside the Hermes promotion path")
-    candidate = manifest["candidate_manifest"]
-    original = release_for(candidate["tag"])
-    if (
-        resolve_tag(candidate["tag"]) != manifest["source_sha"]
-        or read_manifest(original) != candidate
-        or not delivery_validation(original, candidate)
-    ):
-        raise RuntimeError("Original delivery evidence is missing, changed or revoked")
-    return True
+    verify_origin(manifest)
+    if asset(record, proof_name.replace(RECEIPT_ASSET, "revocation.json")):
+        raise RuntimeError("The production proof was revoked during validation")
+    return closed
 
 
 def confirm_production(args):
@@ -1041,10 +1084,15 @@ def confirm_production(args):
     _, manifest_name, proof_name = delivery_assets(args.delivery_id)
     manifest = read_manifest(record, manifest_name)
     scope = operator_scope(manifest)
-    validator = api("/user")["login"]
-    if validator not in os.environ.get("RELEASE_VALIDATORS", "").split(","):
-        raise RuntimeError("This identity is not a configured production validator")
-    check_operator_delivery(record, manifest, args)
+    validator = operator_validator()
+    closed = check_operator_delivery(record, manifest, args)
+    if closed:
+        if not read_runtime_asset(record, manifest, proof_name, validate_operator_proof):
+            raise RuntimeError("Already closed without a verified operator proof")
+        if args.publish:
+            retire_predecessors(manifest)
+        print("Existing production success and runtime proof verified.")
+        return
     proof = {
         "schema": 1,
         "kind": OPERATOR_KIND,
@@ -1057,13 +1105,17 @@ def confirm_production(args):
     if not args.publish:
         print("Production observation passed. No proof uploaded or deployment status changed.")
         return
-    check_operator_delivery(record, manifest, args)
-    if not read_runtime_asset(record, manifest, proof_name, validate_operator_proof):
-        upload(record, proof_name.replace(RECEIPT_ASSET, RUNTIME_ASSET), serialized(proof))
-    # Reconciliation after a lost response must also verify the published asset.
-    if not read_runtime_asset(record, manifest, proof_name, validate_operator_proof):
+    if operator_validator() != validator:
+        raise RuntimeError("Validator changed during observation")
+    if not check_operator_delivery(record, manifest, args):
+        if not read_runtime_asset(record, manifest, proof_name, validate_operator_proof):
+            upload(record, proof_name.replace(RECEIPT_ASSET, RUNTIME_ASSET), serialized(proof))
+    # Never infer success from the upload or skip revalidation if the workflow won.
+    if operator_validator() != validator or not read_runtime_asset(record, manifest, proof_name, validate_operator_proof):
         raise RuntimeError("Cannot verify the published production observation")
-    if check_operator_delivery(record, manifest, args, allow_completed=True):
+    if check_operator_delivery(record, manifest, args):
+        retire_predecessors(manifest)
+    else:
         complete(manifest)
     statuses = api(f"deployments/{args.deployment_id}/statuses?per_page=1")
     if not statuses or statuses[0]["state"] != "success":
