@@ -16,7 +16,16 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from production_runtime import RUNTIME_ASSET, RUNTIME_KIND, runtime_scope, serving_pods, validate_runtime_proof
+from production_runtime import (
+    OPERATOR_KIND,
+    RUNTIME_ASSET,
+    RUNTIME_KIND,
+    operator_scope,
+    runtime_scope,
+    serving_pods,
+    validate_operator_proof,
+    validate_runtime_proof,
+)
 from staging_recipe import (
     DELIVERY_WORKFLOW,
     DIGEST,
@@ -257,21 +266,34 @@ def receipt(release, manifest, name=RECEIPT_ASSET):
 
 def runtime_receipt(record, manifest):
     runtime_scope(manifest)
-    if asset(record, "revocation.json"):
+    return read_runtime_asset(record, manifest, RECEIPT_ASSET, validate_runtime_proof)
+
+
+def read_runtime_asset(record, manifest, proof_name, validate):
+    if asset(record, proof_name.replace(RECEIPT_ASSET, "revocation.json")):
         return None
-    found = asset(record, RUNTIME_ASSET)
+    name = proof_name.replace(RECEIPT_ASSET, RUNTIME_ASSET)
+    found = asset(record, name)
     validators = os.environ.get("RELEASE_VALIDATORS", "").split(",")
     if not found or found["uploader"]["login"] not in validators or found["uploader"]["type"] != "User":
         return None
-    proof = json.loads(download(record, RUNTIME_ASSET))
+    proof = json.loads(download(record, name))
     if proof.get("validator") != found["uploader"]["login"]:
         raise RuntimeError("The runtime proof validator is not its GitHub uploader")
-    return validate_runtime_proof(proof, manifest)
+    return validate(proof, manifest)
 
 
 def delivery_validation(record, manifest, proof_name=RECEIPT_ASSET):
-    if manifest.get("runtime_verification"):
+    if "runtime_verification" in manifest:
         return runtime_receipt(record, manifest) if proof_name == RECEIPT_ASSET else None
+    if manifest.get("target") == "production":
+        if proof_name != delivery_assets(manifest["delivery_key"])[2]:
+            return None
+        # Older, already validated releases remain eligible for rollback.
+        technical = read_runtime_asset(record, manifest, proof_name, validate_operator_proof)
+        if technical or "operator_runtime" in manifest:
+            return technical
+        return receipt(record, manifest, proof_name)
     if not manifest.get("prepared_candidate"):
         return receipt(record, manifest, proof_name)
     if proof_name != RECEIPT_ASSET or asset(record, "revocation.json"):
@@ -597,6 +619,8 @@ def publish(prepared=None):
             "run_id": int(os.environ["GITHUB_RUN_ID"]),
             "api_digest": pin["api_digest"],
         }
+    elif target == "production":
+        manifest["operator_runtime"] = OPERATOR_KIND
     manifest["chart_source_tree"] = command("git", "rev-parse", "HEAD:deploy/api", cwd="source")
     manifest["values_sha256"] = hashlib.sha256(values.read_bytes()).hexdigest()
     for name in ("api",):
@@ -763,7 +787,7 @@ def publish(prepared=None):
     if not DIGEST.fullmatch(manifest["chart_digest"]):
         raise RuntimeError("Invalid chart digest")
     upload(record, manifest_name, serialized(manifest))
-    wait_for = "Flux, Helm and serving image evidence" if manifest.get("runtime_verification") else "Flux state and recipe proof"
+    wait_for = "Flux, Helm and serving image evidence" if manifest["target"] == "production" else "Flux state and recipe proof"
     sys.stdout.write(f"Published {tag}; deployment {active['id']} awaits {wait_for}.\n")
     if prepared:
         return manifest
@@ -777,12 +801,12 @@ def wait_for_receipt(record, manifest, proof_name=RECEIPT_ASSET):
             complete(manifest)
             message = (
                 "Production Flux, Helm and serving image verified."
-                if manifest.get("runtime_verification") else "Observed deployment and authenticated recipe validated."
+                if manifest["target"] == "production" else "Observed deployment and authenticated recipe validated."
             )
             sys.stdout.write(message + "\n")
             return
         time.sleep(20)
-    if manifest.get("runtime_verification"):
+    if manifest["target"] == "production":
         raise RuntimeError("Production runtime proof missing; delivery remains active until reconciliation")
     raise RuntimeError("Recipe proof missing; delivery remains active until operator reconciliation")
 
@@ -937,8 +961,8 @@ def confirm(args):
     record = release_for(args.tag)
     _, manifest_name, proof_name = delivery_assets(args.delivery_id)
     manifest = read_manifest(record, manifest_name)
-    if manifest.get("runtime_verification"):
-        raise RuntimeError("This production delivery requires the automatic Flux, Helm and image verification")
+    if manifest["target"] == "production":
+        raise RuntimeError("Production requires technical verification, not a staging recipe")
     if manifest.get("prepared_candidate"):
         raise RuntimeError("This first staging RC requires the protected workflow recipe")
     recipe_bytes = Path(args.recipe).read_bytes()
@@ -970,6 +994,81 @@ def confirm(args):
     upload(record, proof_name, serialized(proof))
     complete(manifest)
     sys.stdout.write("Flux, rollout and authenticated recipe proof recorded.\n")
+
+
+def check_operator_delivery(record, manifest, args, *, allow_completed=False):
+    _, manifest_name, proof_name = delivery_assets(args.delivery_id)
+    if (
+        manifest["delivery_key"] != args.delivery_id
+        or manifest["deployment_id"] != args.deployment_id
+        or resolve_tag(args.tag) != manifest["source_sha"]
+        or read_manifest(record, manifest_name) != manifest
+        or asset(record, proof_name.replace(RECEIPT_ASSET, "revocation.json"))
+        or asset(record, proof_name)
+    ):
+        raise RuntimeError("Production delivery changed, revoked or already receipted")
+    deployment = active_deployment("production", args.tag, args.delivery_id)
+    if not deployment and allow_completed:
+        # The waiting workflow can consume the asset before the operator reads it back.
+        statuses = api(f"deployments/{args.deployment_id}/statuses?per_page=1")
+        if statuses and statuses[0]["state"] == "success":
+            return False
+    payload = (deployment or {}).get("payload") or {}
+    if (
+        not deployment or deployment["id"] != args.deployment_id
+        or deployment["ref"] != args.tag or deployment["sha"] != manifest["source_sha"]
+        or deployment["environment"] != "kapsule-production"
+        or deployment["creator"]["login"] != "github-actions[bot]"
+        or payload.get("delivery_key") != args.delivery_id
+        or payload.get("recovery_of") != manifest.get("supersedes_deployment_id")
+        or "production_promotion_marker" in payload or "production_promotion_run_id" in payload
+        or (args.delivery_id == "release" and pinned_production_candidate(args.tag, manifest["source_sha"]))
+    ):
+        raise RuntimeError("Expected the active operator deployment, outside the Hermes promotion path")
+    candidate = manifest["candidate_manifest"]
+    original = release_for(candidate["tag"])
+    if (
+        resolve_tag(candidate["tag"]) != manifest["source_sha"]
+        or read_manifest(original) != candidate
+        or not delivery_validation(original, candidate)
+    ):
+        raise RuntimeError("Original delivery evidence is missing, changed or revoked")
+    return True
+
+
+def confirm_production(args):
+    record = release_for(args.tag)
+    _, manifest_name, proof_name = delivery_assets(args.delivery_id)
+    manifest = read_manifest(record, manifest_name)
+    scope = operator_scope(manifest)
+    validator = api("/user")["login"]
+    if validator not in os.environ.get("RELEASE_VALIDATORS", "").split(","):
+        raise RuntimeError("This identity is not a configured production validator")
+    check_operator_delivery(record, manifest, args)
+    proof = {
+        "schema": 1,
+        "kind": OPERATOR_KIND,
+        "scope": scope,
+        "observed": observe_manifest(manifest, args.kubeconfig, args.kubectl, runtime_only=True),
+        "validator": validator,
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+    }
+    validate_operator_proof(proof, manifest)
+    if not args.publish:
+        print("Production observation passed. No proof uploaded or deployment status changed.")
+        return
+    check_operator_delivery(record, manifest, args)
+    if not read_runtime_asset(record, manifest, proof_name, validate_operator_proof):
+        upload(record, proof_name.replace(RECEIPT_ASSET, RUNTIME_ASSET), serialized(proof))
+    # Reconciliation after a lost response must also verify the published asset.
+    if not read_runtime_asset(record, manifest, proof_name, validate_operator_proof):
+        raise RuntimeError("Cannot verify the published production observation")
+    if check_operator_delivery(record, manifest, args, allow_completed=True):
+        complete(manifest)
+    statuses = api(f"deployments/{args.deployment_id}/statuses?per_page=1")
+    if not statuses or statuses[0]["state"] != "success":
+        raise RuntimeError("The deployment status could not be confirmed")
+    print("Production runtime proof verified and deployment closed.")
 
 
 def record_production_runtime(args):
@@ -1035,6 +1134,13 @@ def main():
         confirm_parser.add_argument("--" + name, required=True)
     confirm_parser.add_argument("--kubectl", default="kubectl")
     confirm_parser.add_argument("--delivery-id", default="release")
+    operator = commands.add_parser("confirm-production")
+    operator.add_argument("--tag", required=True)
+    operator.add_argument("--deployment-id", type=int, required=True)
+    operator.add_argument("--delivery-id", default="release")
+    operator.add_argument("--kubeconfig", required=True)
+    operator.add_argument("--kubectl", default="kubectl")
+    operator.add_argument("--publish", action="store_true")
     attest = commands.add_parser("attest-staging-recipe")
     for name in ("tag", "proof", "bundle"):
         attest.add_argument("--" + name, required=True)
@@ -1048,6 +1154,7 @@ def main():
     {
         "plan": plan, "publish": publish, "confirm": lambda: confirm(args),
         "attest-staging-recipe": lambda: record_staging_recipe(args),
+        "confirm-production": lambda: confirm_production(args),
         "record-production-runtime": lambda: record_production_runtime(args),
     }[args.command]()
 

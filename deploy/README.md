@@ -18,12 +18,12 @@ Voir aussi [le fonctionnement Git](../docs/git_flow.md).
    registre. Flux utilise les contrôleurs et le compte `github-deploy` existants.
    GitHub ne possède aucun accès Kubernetes.
 4. Flux doit installer cette révision précise, terminer le rollout et réussir
-   les tests Helm. Un opérateur réalise alors la recette authentifiée depuis
+   les tests Helm. En staging, la recette authentifiée passe par
    Conversations : authentification, vraie réponse SSE et isolation des utilisateurs.
    Un `/healthz` seul ou une publication OCI ne suffit pas.
 5. Après validation du staging, le stable copie et rescane le digest exact de la
-   RC vers le registre production. Pour une promotion confirmée via Hermes, le
-   workflow attend la preuve technique du rollout décrite ci-dessous.
+   RC vers le registre production. La clôture de production repose sur la preuve
+   technique décrite ci-dessous, sans nouvelle connexion ProConnect.
    La production reste désactivée jusqu’à son provisionnement explicite.
 
 ## Première RC via Hermes
@@ -53,8 +53,33 @@ Le relais publie `production-runtime.json` avec l’identité GitHub autorisée.
 Le workflow vérifie l’auteur, le run, la tentative et le manifeste exacts,
 puis marque le déploiement réussi. Hermes relaie le résultat dans le chat
 d’origine. Ces vérifications couvrent la version servie. La recette
-utilisateur authentifiée reste une opération distincte. Les tags opérateur
-historiques et redéploiements conservent leur procédure de preuve.
+utilisateur authentifiée reste obligatoire en staging uniquement.
+
+## Clôture de production hors Hermes
+
+Pour un tag stable créé hors Hermes ou un redéploiement de production,
+le validateur GitHub autorisé utilise le même contrôle strict du cluster.
+La commande vérifie la livraison active, le tag, le SHA, le digest et la preuve
+de la RC ou de la livraison d’origine. Elle refuse une promotion pilotée par
+Hermes. Elle ne crée ni tag ni déploiement.
+
+Depuis la version revue du coordinateur, avec l’identité GitHub du validateur
+et le kubeconfig de lecture de production, effectuer le contrôle à blanc.
+
+```bash
+export GH_TOKEN="$(gh auth token)"
+export RELEASE_VALIDATORS="$(gh variable get RELEASE_VALIDATORS -R DGAFP/assistant-rh)"
+python3 deploy/api/release.py confirm-production \
+  --tag "$TAG" --deployment-id "$DEPLOYMENT_ID" --kubeconfig "$KUBECONFIG_PROD"
+```
+
+Pour un redéploiement, ajouter `--delivery-id` suivi du numéro de run.
+Le numéro de déploiement est celui de GitHub Deployments. Après autorisation,
+`--publish` enregistre la preuve technique, vérifie son auteur et son contenu,
+puis clôt le déploiement existant, même si le job a expiré. Le résultat
+historique du job reste inchangé. En cas de perte de réponse, vérifier le
+statut avant de reprendre la même commande. Une preuve existante est relue
+sans remplacement. Les anciens reçus restent lisibles pour les retours arrière.
 
 Si la recette a réussi et que seul le job de signature a échoué, relancer ce
 job GitHub sur le run existant pendant la rétention de l’artefact (sept jours).
@@ -62,7 +87,7 @@ Si la recette a échoué, examiner le déploiement actif avant de proposer une
 nouvelle RC ou de redéployer une version précédemment validée. Le tag existant
 reste attaché à son SHA.
 
-## Consigner la preuve
+## Consigner la preuve manuelle de staging
 
 Un opérateur configuré dans `RELEASE_VALIDATORS` prépare ce JSON après succès
 des contrôles, avec l’URL du rapport dans l’issue ou la PR de recette :
@@ -91,7 +116,7 @@ prête. Le reçu conserve les overrides Helm et les images Conversations utilis�
 Le token opérateur doit pouvoir écrire les assets de Release et statuts de
 Deployment ; les secrets/kubeconfigs restent hors Git et hors des artefacts.
 
-La Release conserve `reservation.json`, le chart, `delivery.json` et un
+La Release staging manuelle conserve `reservation.json`, le chart, `delivery.json` et un
 `receipt.json` immuable, accepté seulement si un validateur humain autorisé l’a
 publié et s’il désigne le manifeste exact. Pour invalider une preuve, ajouter
 `revocation.json` à la Release et préparer une correction ; ne pas modifier le
@@ -99,16 +124,18 @@ reçu ni déplacer le tag.
 
 ## Reprise et rollback
 
-Une livraison garde le verrou GitHub jusqu’à sa recette. Un GitHub Deployment
+Une livraison garde le verrou GitHub jusqu’à validation de sa preuve. Un GitHub Deployment
 persistant bloque aussi la suivante après échec, annulation ou expiration ;
-le job attend la preuve pendant trente minutes. Examiner Flux, terminer la
+le job attend la preuve pendant trente minutes. En production hors Hermes,
+utiliser la clôture technique ci-dessus. En staging, examiner Flux, terminer la
 recette puis lancer `Tagged API delivery` sur **main**, action `resume`, avec
 le tag existant. Les archives déjà publiées sont réutilisées.
 
 Pour revenir à une version validée, lancer ce workflow sur main, action
 `redeploy`, avec son tag : même digest, nouveau chart de séquence supérieure,
 aucune reconstruction ni modification de tag. Le run ID identifie cette reprise.
-Sa preuve utilise `confirm --delivery-id <run-id>` ; renseigner aussi cet ID
+La preuve utilise `confirm` en staging et `confirm-production` en production,
+avec `--delivery-id <run-id>`. Renseigner aussi cet ID
 pour reprendre le job. Les assets portent le préfixe `redelivery-<run-id>-`.
 Une reprise validée clôt toute la chaîne des tentatives remplacées. Sans version
 validée connue, traiter la première adoption avec un opérateur.

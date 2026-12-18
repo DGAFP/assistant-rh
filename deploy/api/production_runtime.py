@@ -5,6 +5,7 @@ import re
 
 from staging_recipe import DIGEST, SHA, TAG, serialized
 
+OPERATOR_KIND = "assistant-rh.production.operator-runtime.v1"
 RUNTIME_ASSET = "production-runtime.json"
 RUNTIME_KIND = "assistant-rh.production.runtime.v1"
 
@@ -91,8 +92,57 @@ def serving_pods(deployment, endpoint_slices, pods, expected_image):
     return sorted(observed.values(), key=lambda item: item["name"])
 
 
+def operator_scope(manifest):
+    """Unmarked stable tag or redelivery. Never synthesize a Hermes approval marker."""
+    tag = TAG.fullmatch(manifest.get("tag", ""))
+    key = manifest.get("delivery_key", "")
+    candidate = manifest.get("candidate_manifest") or {}
+    digest = manifest["api"]["digest"]
+    if (
+        "runtime_verification" in manifest
+        or "prepared_candidate" in manifest
+        or manifest.get("operator_runtime", OPERATOR_KIND) != OPERATOR_KIND
+        or not tag or tag[2] is not None
+        or manifest["target"] != "production"
+        or not re.fullmatch(r"release|[1-9][0-9]*", key)
+        or type(manifest["deployment_id"]) is not int or manifest["deployment_id"] < 1
+        or not SHA.fullmatch(manifest["source_sha"])
+        or not SHA.fullmatch(manifest["definition_sha"])
+        or not DIGEST.fullmatch(manifest["chart_digest"])
+        or not DIGEST.fullmatch(digest)
+        or manifest["api"]["repository"] != manifest["registry"] + "/assistant-rh-api"
+        or candidate.get("tag") != manifest.get("candidate")
+        or candidate.get("source_sha") != manifest["source_sha"]
+        or candidate.get("api", {}).get("digest") != digest
+        or candidate.get("delivery_key") != "release"
+    ):
+        raise RuntimeError("Invalid operator production manifest")
+    if key == "release":
+        rc = TAG.fullmatch(candidate["tag"])
+        if not rc or not rc[2] or rc[1] != tag[1] or candidate["target"] != "staging":
+            raise RuntimeError("Expected the matching staging RC")
+    elif candidate["tag"] != manifest["tag"] or candidate["target"] != "production":
+        raise RuntimeError("Expected the original stable delivery")
+    return {
+        "tag": manifest["tag"],
+        "target": "production",
+        "source_sha": manifest["source_sha"],
+        "definition_sha": manifest["definition_sha"],
+        "deployment_id": manifest["deployment_id"],
+        "delivery_key": key,
+        "manifest_sha256": hashlib.sha256(serialized(manifest)).hexdigest(),
+    }
+
+
 def validate_runtime_proof(proof, manifest):
-    scope = runtime_scope(manifest)
+    return _validate(proof, manifest, runtime_scope(manifest), RUNTIME_KIND)
+
+
+def validate_operator_proof(proof, manifest):
+    return _validate(proof, manifest, operator_scope(manifest), OPERATOR_KIND)
+
+
+def _validate(proof, manifest, scope, kind):
     expected_image = manifest["api"]["repository"] + "@" + manifest["api"]["digest"]
     if not isinstance(proof, dict):
         raise RuntimeError("Invalid production runtime proof")
@@ -101,7 +151,7 @@ def validate_runtime_proof(proof, manifest):
     if (
         set(proof) != {"schema", "kind", "scope", "observed", "validator", "checked_at"}
         or proof.get("schema") != 1
-        or proof.get("kind") != RUNTIME_KIND
+        or proof.get("kind") != kind
         or proof.get("scope") != scope
         or observations.get("flux_revision") != manifest["chart_version"] + "@" + manifest["chart_digest"]
         or observations.get("helm_app_version") != manifest["source_sha"]

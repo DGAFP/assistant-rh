@@ -21,7 +21,7 @@ puis promouvoir le même SHA après recette. La CI tourne aussi sur le tag : le
 résultat fusionné d’une PR ne suffit pas à valider son SHA source.
 
 La [procédure de livraison](../deploy/README.md) décrit les preuves Flux/Helm,
-la recette authentifiée, les reprises et les prérequis de production.
+la recette authentifiée en staging, la clôture technique en production et les reprises.
 
 ## Transition
 
