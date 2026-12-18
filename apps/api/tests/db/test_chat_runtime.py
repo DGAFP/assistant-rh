@@ -51,6 +51,11 @@ async def test_real_runtime_wiring_nonstream_and_provider_fallback(repository_db
         payload = json.loads(request.content)
         calls.append((request.url.host, request.url.path, payload))
         if request.url.path.endswith("/embeddings"):
+            if fallback and request.url.host == "albert.invalid":
+                return httpx.Response(503, json={"error": "unavailable"})
+            if request.url.host == "scaleway.invalid":
+                assert payload["model"] == "bge-multilingual-gemma2"
+                return httpx.Response(200, json={"data": [{"embedding": [1.0] + [0.0] * 3583}]})
             return httpx.Response(200, json={"data": [{"embedding": [1.0] + [0.0] * 1023}]})
         if request.url.path.endswith("/rerank"):
             return httpx.Response(200, json={"results": [{"index": i, "relevance_score": 0.9} for i in range(len(payload["documents"]))]})
@@ -94,8 +99,12 @@ async def test_real_runtime_wiring_nonstream_and_provider_fallback(repository_db
     assert run.events[-1].output_ref["diagnostics"]["outcome"]["provider"] == ("scaleway" if fallback else "albert")
     assert all(payload.get("stream") is False for _, path, payload in calls if path.endswith("/chat/completions"))
     assert any(path.endswith("/embeddings") for _, path, _ in calls)
+    embedding_hosts = [host for host, path, _ in calls if path.endswith("/embeddings")]
+    assert embedding_hosts[0] == "albert.invalid"
+    assert embedding_hosts[-1] == ("scaleway.invalid" if fallback else "albert.invalid")
     assert any(path.endswith("/rerank") for _, path, _ in calls)
-    generation_calls = [payload for _, _, payload in calls if payload.get("model") in ("synthetic-generator", "llama-3.1-70b-instruct")]
+    generation_calls = [payload for _, _, payload in calls if payload.get("model") in ("synthetic-generator", "llama-3.3-70b-instruct")]
+    assert generation_calls[-1]["model"] == ("llama-3.3-70b-instruct" if fallback else "synthetic-generator")
     assert all("Congés synthétiques." in payload["messages"][-1]["content"] for payload in generation_calls)
 
 

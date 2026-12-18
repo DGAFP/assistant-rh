@@ -137,6 +137,15 @@ Namespace `assistant-rh-api`, release/service `assistant-rh-api`, URL interne `h
 
 Le secret `scaleway-database-ca` doit contenir `postgres.pem` (CA de la nouvelle base Scaleway). Le chart le monte en lecture seule ; `PGSSLMODE=verify-ca` et `PGSSLROOTCERT=/etc/scaleway-ca/postgres.pem` imposent la validation. Le DSN ne doit pas les désactiver.
 
-Le secret `assistant-rh-api-runtime` doit contenir `SCW_POSTGRES_DSN` pour `10.10.1.2:5432/assistant_rh` avec le compte dédié, `ALBERT_API_KEY` et les paramètres d'identité/délégation requis par la version livrée ; `SCALEWAY_API_KEY` active le fallback. Ajouter au besoin les bases URL documentées par l'API. Le DSN historique de `scaleway-staging` cible une autre base et ne doit pas être repris automatiquement.
+Le secret `assistant-rh-api-runtime` doit contenir `SCW_POSTGRES_DSN` pour `10.10.1.2:5432/assistant_rh` avec le compte dédié, `ALBERT_API_KEY` et les paramètres d'identité/délégation requis par la version livrée. Le DSN historique de `scaleway-staging` cible une autre base et ne doit pas être repris automatiquement.
+
+Pour activer le secours Scaleway, renseigner dans ce même secret `SCALEWAY_API_KEY`
+et `SCALEWAY_BASE_URL=https://api.scaleway.ai/<project_id>/v1`. Utiliser une identité
+dédiée avec `GenerativeApisModelAccess` sur le projet cible. L’URL générique peut
+renvoyer une erreur 403 si le projet par défaut est différent. Vérifier les deux
+entrées après chaque synchronisation et renouveler les pods pour prendre en
+compte les changements. Tester les erreurs 503 d’Albert dans un processus isolé,
+avec un texte synthétique, pour la génération classique, le streaming avant le
+premier fragment et la recherche avec les vecteurs BGE de 3 584 dimensions.
 
 Le nouveau staging a été initialisé le 14/10/2026 : schéma complet, migrations API, corpus et paramètres RAG, sans groupes, sessions, runs ni feedbacks historiques. Le compte API est `readonly` avec le rôle `arh_api`, sans CREATE ni TRUNCATE. Le marqueur `assistant-rh-schema-ready` a été créé après contrôle SQL et `/healthz` contre la vraie base. Pour une reconstruction, reprendre le schéma/corpus et appliquer les migrations avec le compte migrateur dans une opération distincte ; le pipeline n'utilise jamais les fixtures synthétiques locales pour ce bootstrap. Après vérification réelle du schéma et des grants runtime, créer le ConfigMap marqueur `assistant-rh-schema-ready` dans ce namespace. Sans ce marqueur, le rollout refuse de démarrer. Le compte API ne doit pas servir à migrer. `/healthz` vérifie aussi la configuration ; la liveness TCP évite un cycle de redémarrages en cas de panne de base.

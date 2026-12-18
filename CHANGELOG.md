@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.15.6
+
+- En cas d’indisponibilité d’Albert avant le début de la réponse, la génération
+  utilise désormais Llama 3.3 70B chez Scaleway. Le modèle Llama 3.1 a été retiré.
+- Le test d’intégration vérifie la bascule des embeddings vers BGE et celle de
+  la génération après des erreurs HTTP 503 d’Albert.
+
 ## [0.15.0](https://github.com/DGAFP/assistant-rh/compare/v0.14.0...v0.15.0) (2026-11-27)
 
 - Authentification individuelle des délégations Conversations et protection contre
