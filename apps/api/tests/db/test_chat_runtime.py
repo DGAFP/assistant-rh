@@ -103,8 +103,8 @@ async def test_real_runtime_wiring_nonstream_and_provider_fallback(repository_db
     assert embedding_hosts[0] == "albert.invalid"
     assert embedding_hosts[-1] == ("scaleway.invalid" if fallback else "albert.invalid")
     assert any(path.endswith("/rerank") for _, path, _ in calls)
-    generation_calls = [payload for _, _, payload in calls if payload.get("model") in ("synthetic-generator", "llama-3.3-70b-instruct")]
-    assert generation_calls[-1]["model"] == ("llama-3.3-70b-instruct" if fallback else "synthetic-generator")
+    generation_calls = [payload for _, _, payload in calls if payload.get("model") in ("synthetic-generator", "gpt-oss-120b")]
+    assert generation_calls[-1]["model"] == ("gpt-oss-120b" if fallback else "synthetic-generator")
     assert all("Congés synthétiques." in payload["messages"][-1]["content"] for payload in generation_calls)
 
 
