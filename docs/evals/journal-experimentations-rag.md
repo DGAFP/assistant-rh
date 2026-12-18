@@ -2492,3 +2492,68 @@ recule de 0,41 point. Face à M1 core live, les écarts sont de
 +5,10 et −0,41 point. Face à M0a rejugé, les écarts sont de +5,10
 et +0,08 point. Tous respectent la tolérance de cinq points.
 [Preuve du gate M1](evidence/m2_m1_gate_same_capture_20261125.json)
+
+## Préenregistrement `api_scw_sans_albert_20261218` (18/12/2026)
+
+Évaluer le moteur API `c529d4d` dans un pod isolé de staging, avec la
+configuration et les corpus de staging en lecture seule. La table de questions
+étant vide, reprendre les 98 cas du panel privé M1 par ministère, après
+vérification de leur empreinte et de celle des références du 25 novembre.
+Le moteur historique Streamlit ne couvre pas le câblage de l’API.
+
+Simuler des 503 sur tous les appels Albert, sans clé Albert. Utiliser GPT-OSS
+120B pour la classification, la reformulation, la sélection et la génération
+en flux, BGE Multilingual Gemma2 pour les embeddings et Qwen3 Embedding 8B
+pour le reclassement. Capturer les étapes et le contexte final en mémoire.
+Comparer au [panel M1 du 25 novembre](evidence/m2_m1_gate_same_capture_20261125.json)
+avec le juge Scaleway Mistral Medium 3.5, trois votes, `gold-passages-v2`,
+et les métriques documentaires M1. La référence historique donne 65/98
+réponses validées et 72,51 % de rappel. La tolérance M1 est de cinq points.
+Le corpus et les réglages ont pu évoluer depuis cette mesure.
+
+### Reprise `api_scw_sans_albert_20261218_retry`
+
+Le cas 229 a échoué à l’étape d’embedding. Après le premier passage,
+rejouer une fois à configuration identique les seuls cas sans réponse à
+cause d’une erreur technique. Conserver les échecs initiaux séparément.
+Ne rejouer ni les refus documentaires ni les réponses jugées insuffisantes.
+
+### Résultats de la bascule Scaleway
+
+Le commit signé `fe77caa` possède le même arbre Git que `c529d4d`. Le pod
+de recette a chargé les modules modifiés dans l’image de la v0.15.6, avec
+quatre exécutions concurrentes au maximum. Cette mesure couvre le moteur
+de l’API en flux. Elle ne couvre ni l’authentification ni le transport
+Conversations. [Résultats agrégés](evidence/api_scw_sans_albert_20261218.json)
+
+97/98 exécutions réussies au premier passage. Avec l’erreur comptée à zéro,
+le rappel atteint 68,74 % et 77 questions retrouvent un document attendu.
+Le cas 229 a abouti lors de sa seule reprise, puis le juge a rejeté sa réponse.
+Les 98 exécutions terminées ont toutes utilisé Scaleway pour l’analyse,
+l’embedding, le reclassement et la sélection. Le sélecteur a refusé toutes
+les sources une fois, déclenchant la réponse prévue en cas de contexte
+insuffisant. Les 97 autres générations ont utilisé Scaleway. La durée médiane
+des exécutions terminées est de 28,4 s et le 95e centile de 45,6 s.
+
+| Corpus | Réponses validées | Au moins un document attendu | Aucun document attendu retrouvé | Rappel moyen |
+| --- | ---: | ---: | ---: | ---: |
+| MATTE | 9/12 | 12/12 | 0/12 | 83,23 % |
+| Service-Public | 8/14 | 14/14 | 0/14 | 100 % |
+| MSO | 2/4 | 4/4 | 0/4 | 67,86 % |
+| Manuel | 38/55 | 37/55 | 18/55 | 54,85 % |
+| DGAFP | 1/2 | 0/2 | 2/2 | 0 % |
+| Synthétique | 9/11 | 11/11 | 0/11 | 100 % |
+| **Total** | **67/98** | **78/98** | **20/98** | **69,25 %** |
+
+Les 294 votes sont exploitables. Le taux de validation atteint 68,37 %
+(+2,04 points), le taux de succès documentaire 79,59 % et le taux sans
+document attendu 20,41 %. Le rappel recule de 3,25 points. Les deux
+indicateurs de comparaison restent dans la tolérance annoncée. Les écarts
+se concentrent sur les cas manuels et les deux cas DGAFP. Les alias
+documentaires ont changé depuis novembre. Cette comparaison historique
+ne permet pas d’attribuer l’écart au seul fournisseur.
+
+Aucune des 98 questions autonomes n’a déclenché de reformulation explicite.
+Un test complémentaire avec deux messages d’historique et des erreurs 429
+simulées a confirmé que Scaleway réintroduit le sujet des congés annuels
+dans une relance sur le temps partiel, puis produit une réponse en flux.

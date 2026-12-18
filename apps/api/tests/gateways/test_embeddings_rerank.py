@@ -18,6 +18,7 @@ pytestmark = pytest.mark.anyio
 EMBED_ALBERT = replace(ALBERT, model="openweight-embeddings")
 EMBED_SCALEWAY = replace(SCALEWAY, model="bge-multilingual-gemma2")
 RERANK = replace(ALBERT, model="openweight-rerank")
+SCW_RERANK = replace(SCALEWAY, model="qwen3-embedding-8b")
 
 
 class Clock:
@@ -235,6 +236,38 @@ async def test_rerank_empty_and_zero_limit_do_not_contact_provider():
         for documents, top_k in [((), None), (("a",), 0)]:
             result = await gateway.rerank("q", documents, top_k=top_k)
             assert not result.documents and not result.attempts and not result.fallback
+
+
+async def test_rerank_restarts_all_batches_on_scaleway_without_mixing_scores():
+    calls = []
+
+    def handle(request):
+        body = json.loads(request.content)
+        docs = body["documents"]
+        calls.append((body["model"], docs[0]))
+        if request.url.host == "albert.test":
+            if docs[0] == "40":
+                return httpx.Response(503)
+            scores = [1.0] * len(docs)
+        else:
+            assert request.url.host == "scaleway.test" and request.url.path == "/v1/rerank"
+            assert request.headers["authorization"] == "Bearer " + SCALEWAY.api_key
+            scores = [int(doc) / 100 for doc in docs]
+        return httpx.Response(200, json={"results": [{"index": i, "relevance_score": s} for i, s in enumerate(scores)]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        gateway = RerankerGateway(client, RERANK, fallback=SCW_RERANK, policy=POLICY)
+        result = await gateway.rerank("q", tuple(map(str, range(41))), top_k=2)
+    assert calls == [(model, first) for model in (RERANK.model, SCW_RERANK.model) for first in ("0", "40")]
+    assert [doc.index for doc in result.documents] == [40, 39]
+    assert not result.fallback and result.attempts[-1].provider == "scaleway"
+
+
+async def test_both_rerank_providers_fail_before_input_order():
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(503))) as client:
+        result = await RerankerGateway(client, RERANK, fallback=SCW_RERANK, policy=POLICY).rerank("q", ("a", "b"))
+    assert result.fallback and [doc.index for doc in result.documents] == [0, 1]
+    assert [a.provider for a in result.attempts] == ["albert", "scaleway"]
 
 
 async def test_rerank_cancellation_is_not_a_successful_fallback():

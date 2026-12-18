@@ -79,13 +79,20 @@ def create_chat_service(
         }
         if scaleway_embed is not None:
             embeddings["bge_scaleway"] = EmbeddingGateway(client, scaleway_embed)
-        intent_llm = ChatGateway(client, endpoint("albert", config.query_processor.intent_model))
-        selector_llm = ChatGateway(client, endpoint(config.selector.provider.value, config.selector.model))
+        # The intent prompt returns both the classification and the reformulated query.
+        chat_fallback = endpoint("scaleway", "gpt-oss-120b") if scaleway_embed is not None else None
+        intent_llm = ChatGateway(client, endpoint("albert", config.query_processor.intent_model), fallback=chat_fallback)
+        selector = endpoint(config.selector.provider.value, config.selector.model)
+        selector_llm = ChatGateway(client, selector, fallback=chat_fallback if selector.provider == "albert" else None)
         fallback = (
             endpoint(config.generation.fallback_provider.value, config.generation.fallback_model) if environment.get("SCALEWAY_API_KEY") else None
         )
         generator_llm = ChatGateway(client, primary=endpoint(config.generation.provider.value, config.generation.model), fallback=fallback)
-        reranker = RerankerGateway(client, endpoint("albert", environment.get("ALBERT_RERANK_MODEL", "openweight-rerank")))
+        reranker = RerankerGateway(
+            client,
+            endpoint("albert", environment.get("ALBERT_RERANK_MODEL", "openweight-rerank")),
+            endpoint("scaleway", "qwen3-embedding-8b") if scaleway_embed is not None else None,
+        )
         preserve_legifrance = environment.get("API_PRESERVE_LEGIFRANCE_SECTION", "").strip().lower() in {"1", "true", "yes"}
         return Pipeline(
             config=config,

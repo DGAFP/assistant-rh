@@ -1,7 +1,6 @@
 """Stateless C5 selection through injected prompt and LLM ports.
 
-Bind llm to config.provider/config.model without provider fallback, matching the
-historical selector. Expected inference outages keep all candidates; programmer
+The injected gateway handles provider fallback. Exhausted outages keep all candidates; programmer
 errors, cancellation and rejected/partial calls propagate instead of hiding bugs.
 """
 
@@ -172,9 +171,7 @@ class ContextSelector:
             self._preserve_ministry_section
             and ministry
             and served
-            and not any(
-                matches_ministry(candidates[i].publisher, ministry, tuple(c.table_source for c in candidates[i].chunks)) for i in served
-            )
+            and not any(matches_ministry(candidates[i].publisher, ministry, tuple(c.table_source for c in candidates[i].chunks)) for i in served)
         ):
             top_window = min(len(candidates), max(self._preserve_ministry_top_k, 0))
             for i in range(top_window):

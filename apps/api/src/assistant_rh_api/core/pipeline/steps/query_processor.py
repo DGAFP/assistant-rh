@@ -1,8 +1,7 @@
 """Query processing behind ports, preserving the historical classification rules.
 
-The caller binds ``llm`` to Albert and ``config.intent_model`` (temperature 0),
-without a fallback provider: the historical classifier uses LLMClient, not
-FallbackLLMClient. ``today`` is the request's already captured local date.
+The gateway handles provider fallback for the combined classification and
+reformulation prompt. ``today`` is the request's already captured local date.
 Stores own I/O; all snapshots, errors and inference evidence belong to this call.
 """
 
