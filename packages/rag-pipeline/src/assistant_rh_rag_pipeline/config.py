@@ -267,7 +267,7 @@ class GenerationConfig:
     temperature: float = 0.0
     system_prompt_name: str = "system_prompt_V6_optimized.md"
     fallback_provider: LLMProvider = LLMProvider.SCALEWAY
-    fallback_model: str = "llama-3.3-70b-instruct"
+    fallback_model: str = "llama-3.1-70b-instruct"
 
     def to_dict(self) -> dict:
         return {**asdict(self), "provider": self.provider.value, "fallback_provider": self.fallback_provider.value}

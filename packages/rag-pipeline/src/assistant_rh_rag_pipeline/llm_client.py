@@ -126,7 +126,7 @@ class FallbackLLMClient:
         primary_provider: str = "albert",
         primary_model: str = "albert-large-chat",
         fallback_provider: str = "scaleway",
-        fallback_model: str = "llama-3.3-70b-instruct",
+        fallback_model: str = "llama-3.1-70b-instruct",
         temperature: float = 0.0,
         system_prompt: str | None = None,
     ):

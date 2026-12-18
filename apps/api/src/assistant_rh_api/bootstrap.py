@@ -59,6 +59,10 @@ def create_chat_service(
                 api_key=environment.get("ALBERT_API_KEY", ""),
             )
         if provider == "scaleway":
+            # Keep historical RAG snapshots reproducible. Resolve the retired
+            # model at the provider boundary so attempts report the actual model.
+            if model == "llama-3.1-70b-instruct":
+                model = "llama-3.3-70b-instruct"
             return Endpoint(
                 provider="scaleway",
                 model=model,
