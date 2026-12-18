@@ -296,7 +296,9 @@ def delivery_validation(record, manifest, proof_name=RECEIPT_ASSET):
             verify_origin(manifest)
             if asset(record, proof_name.replace(RECEIPT_ASSET, "revocation.json")):
                 raise RuntimeError("The production proof was revoked during validation")
-            return technical
+            # The operator alone authorizes and commits success. The workflow
+            # cannot authorize a pending upload using its environment snapshot.
+            return technical if operator_committed(manifest, technical["validator"]) else None
         if "operator_runtime" in manifest:
             return None
         return receipt(record, manifest, proof_name)
@@ -552,7 +554,7 @@ def publish(prepared=None):
         if prepared:
             raise RuntimeError("The first staging RC already has a published manifest")
         if delivery_validation(record, manifest, proof_name):
-            complete(manifest)
+            finish_verified_delivery(manifest)
             sys.stdout.write("This delivery has already been validated.\n")
             return
         wait_for_receipt(record, manifest, proof_name)
@@ -804,7 +806,7 @@ def wait_for_receipt(record, manifest, proof_name=RECEIPT_ASSET):
     deadline = time.monotonic() + 1800
     while time.monotonic() < deadline:
         if delivery_validation(record, manifest, proof_name):
-            complete(manifest)
+            finish_verified_delivery(manifest)
             message = (
                 "Production Flux, Helm and serving image verified."
                 if manifest["target"] == "production" else "Observed deployment and authenticated recipe validated."
@@ -815,6 +817,13 @@ def wait_for_receipt(record, manifest, proof_name=RECEIPT_ASSET):
     if manifest["target"] == "production":
         raise RuntimeError("Production runtime proof missing; delivery remains active until reconciliation")
     raise RuntimeError("Recipe proof missing; delivery remains active until operator reconciliation")
+
+
+def finish_verified_delivery(manifest):
+    # Both the waiting workflow and resume are observers for operator production.
+    if manifest.get("target") == "production" and "runtime_verification" not in manifest:
+        return
+    complete(manifest)
 
 
 def complete(manifest):
@@ -1023,6 +1032,11 @@ def verify_origin(manifest):
         or not delivery_validation(original, candidate)
     ):
         raise RuntimeError("Original delivery evidence is missing, changed or revoked")
+    if candidate["target"] == "production" and "runtime_verification" in candidate:
+        # A Hermes stable proof also depends on the RC it promoted.
+        if candidate["candidate_manifest"]["target"] != "staging":
+            raise RuntimeError("Expected the original staging candidate")
+        verify_origin(candidate)
     # Recheck after attestation verification, which may take several seconds.
     if asset(original, "revocation.json"):
         raise RuntimeError("Original delivery evidence was revoked")
@@ -1079,15 +1093,70 @@ def check_operator_delivery(record, manifest, args):
     return closed
 
 
+OPERATOR_STATUS = "Production runtime verified from status "
+
+
+def operator_committed(manifest, validator):
+    path = f"deployments/{manifest['deployment_id']}/statuses"
+    recent = api(path + "?per_page=10")
+    if not recent or recent[0]["state"] != "success":
+        return False
+    # Concurrent identical confirmations can append two entries with the
+    # same predecessor. No other status may intervene.
+    for index, item in enumerate(recent):
+        if item["state"] != "success":
+            break
+        if item["creator"]["login"] != validator or item["creator"]["type"] != "User":
+            raise RuntimeError("Unverified production status author")
+    else:
+        raise RuntimeError("Missing origin of production success")
+    expected = OPERATOR_STATUS + str(item["id"])
+    if item["state"] != "in_progress" or any(row.get("description") != expected for row in recent[:index]):
+        raise RuntimeError("Conflicting production success")
+    return True
+
+
+def commit_operator_success(manifest, validator, expected):
+    # GitHub status creation has no compare-and-swap. Bind the new entry to
+    # its predecessor, then check both IDs in the append-only status history.
+    path = f"deployments/{manifest['deployment_id']}/statuses"
+    if operator_validator() != validator:
+        raise RuntimeError("Validator changed during closure")
+    latest = api(path + "?per_page=1")[0]
+    if latest["state"] == "success" and operator_committed(manifest, validator):
+        return
+    if latest["state"] != "in_progress" or latest["id"] != expected:
+        raise RuntimeError("Deployment status changed before closure")
+    written = api(path, {"state": "success", "auto_inactive": False, "description": OPERATOR_STATUS + str(expected)})
+    if not written:
+        raise RuntimeError("Missing deployment status acknowledgement")
+    recent = api(path + "?per_page=2")
+    if len(recent) != 2 or recent[0]["id"] != written["id"] or recent[1]["state"] == "success":
+        if operator_committed(manifest, validator):
+            return
+        raise RuntimeError("Concurrent status after closure, reconciliation required")
+    if recent[1]["id"] != expected:
+        # Never leave our late success covering an intervening failure or
+        # retirement. Do not write over any newer decision.
+        previous = recent[1]["state"]
+        if previous in {"inactive", "failure", "error"} and api(path + "?per_page=1")[0]["id"] == written["id"]:
+            api(path, {"state": previous, "auto_inactive": False})
+        raise RuntimeError("Concurrent deployment status, reconciliation required")
+    if not operator_committed(manifest, validator):
+        raise RuntimeError("Production success could not be verified")
+
+
 def confirm_production(args):
     record = release_for(args.tag)
     _, manifest_name, proof_name = delivery_assets(args.delivery_id)
     manifest = read_manifest(record, manifest_name)
     scope = operator_scope(manifest)
     validator = operator_validator()
+    initial = api(f"deployments/{scope['deployment_id']}/statuses?per_page=1")[0]
     closed = check_operator_delivery(record, manifest, args)
     if closed:
-        if not read_runtime_asset(record, manifest, proof_name, validate_operator_proof):
+        existing = read_runtime_asset(record, manifest, proof_name, validate_operator_proof)
+        if not existing or existing["validator"] != validator or not operator_committed(manifest, validator):
             raise RuntimeError("Already closed without a verified operator proof")
         if args.publish:
             retire_predecessors(manifest)
@@ -1111,12 +1180,17 @@ def confirm_production(args):
         if not read_runtime_asset(record, manifest, proof_name, validate_operator_proof):
             upload(record, proof_name.replace(RECEIPT_ASSET, RUNTIME_ASSET), serialized(proof))
     # Never infer success from the upload or skip revalidation if the workflow won.
-    if operator_validator() != validator or not read_runtime_asset(record, manifest, proof_name, validate_operator_proof):
+    if operator_validator() != validator:
+        raise RuntimeError("Validator changed after upload")
+    published = read_runtime_asset(record, manifest, proof_name, validate_operator_proof)
+    if not published or published["validator"] != validator:
         raise RuntimeError("Cannot verify the published production observation")
     if check_operator_delivery(record, manifest, args):
-        retire_predecessors(manifest)
+        if not operator_committed(manifest, validator):
+            raise RuntimeError("Unverified concurrent success")
     else:
-        complete(manifest)
+        commit_operator_success(manifest, validator, initial["id"])
+    retire_predecessors(manifest)
     statuses = api(f"deployments/{args.deployment_id}/statuses?per_page=1")
     if not statuses or statuses[0]["state"] != "success":
         raise RuntimeError("The deployment status could not be confirmed")

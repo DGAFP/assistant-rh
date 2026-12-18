@@ -74,7 +74,7 @@ python3 deploy/api/release.py confirm-production \
 
 Pour un redéploiement, ajouter `--delivery-id` suivi du numéro de run.
 Le numéro de déploiement est celui de GitHub Deployments. La commande lit
-`RELEASE_VALIDATORS` dans les variables du dépôt via GitHub. Si cette lecture
+`RELEASE_VALIDATORS` dans les variables du dépôt via GitHub (permission de lecture des variables). Si cette lecture
 échoue, la clôture est refusée. Après autorisation,
 `--publish` enregistre la preuve technique, vérifie son auteur et son contenu,
 puis clôt le déploiement existant, même si le job a expiré. Le résultat
@@ -83,8 +83,14 @@ statut avant de reprendre la même commande. Une preuve existante est relue
 sans remplacement. Si le succès a déjà été enregistré, seules les inactivations
 manquantes des déploiements précédents sont reprises.
 
-Le workflow et la commande revérifient la preuve d’origine et sa révocation
-avant de clôturer, y compris si l’autre processus a déjà observé un succès.
+La commande opérateur est seule à publier le succès de ce parcours. Elle relit
+la politique du dépôt et contrôle la preuve d’origine et sa révocation.
+Le workflow attend un succès du même validateur lié au statut en cours.
+Un asset seul ne permet donc pas de clôturer. Le numéro du statut de départ
+est inscrit dans la description du succès. La commande vérifie l’historique
+après écriture et rétablit un échec ou une inactivation concurrente si son
+propre succès vient de les masquer. Une divergence bloque la validation.
+En cas de réponse perdue, examiner les statuts avant toute nouvelle opération.
 GitHub ne fournit pas de transaction entre un asset et un statut. Une révocation
 postérieure au dernier contrôle invalide la preuve pour les validations futures
 et impose une réconciliation du statut déjà publié. Les anciens reçus restent

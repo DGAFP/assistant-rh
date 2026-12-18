@@ -36,6 +36,7 @@ class OperatorRuntimeTest(unittest.TestCase):
         self.policy = {"name": "RELEASE_VALIDATORS", "value": "operator"}
         self.status = {42: "in_progress", 41: "in_progress", 40: "in_progress"}
         self.retired = []
+        self.history = [{"state": "in_progress", "id": 5}]
         self.stub("api", side_effect=self.github)
         self.stub("release_for", side_effect=lambda name: name)
         self.stub("read_manifest", side_effect=lambda name, *args: self.manifest if name == tag else self.rc)
@@ -48,6 +49,7 @@ class OperatorRuntimeTest(unittest.TestCase):
         self.stub("download", side_effect=lambda _, name: self.assets.get(name))
         self.stub("upload", side_effect=lambda _, name, data: self.assets.setdefault(name, data))
         self.stub("complete", wraps=release.complete)
+        self.stub("commit_operator_success", wraps=release.commit_operator_success)
 
     def github(self, path, data=None):
         if path == "/user":
@@ -61,9 +63,14 @@ class OperatorRuntimeTest(unittest.TestCase):
                         payload=dict(coordinator="tagged-release-v1", recovery_of=40 if path.endswith("41") else None))
         _, number, operation = path.split("/")
         key = int(number)
-        if operation == "statuses?per_page=1":
+        if operation.startswith("statuses?"):
+            if key == 42:
+                return self.history[:int(operation.split("=")[1])]
             return [{"state": self.status[key]}]
         self.assertEqual(operation, "statuses")
+        if key == 42:
+            self.history.insert(0, dict(data, id=self.history[0]["id"] + 1, creator=dict(login="operator", type="User")))
+            return self.history[0]
         self.status[key] = data["state"]
         if data["state"] == "inactive":
             self.retired.append(key)
@@ -82,7 +89,7 @@ class OperatorRuntimeTest(unittest.TestCase):
         proof = release.delivery_validation(self.args.tag, self.manifest)
         self.assertEqual(proof["kind"], release.OPERATOR_KIND)
         self.assertNotIn("marker", proof["scope"])
-        release.complete.assert_called_once_with(self.manifest)
+        release.commit_operator_success.assert_called_once_with(self.manifest, "operator", 5)
         self.assets["revocation.json"] = b"{}"
         self.assertIsNone(release.delivery_validation(self.args.tag, self.manifest))
 
@@ -94,10 +101,10 @@ class OperatorRuntimeTest(unittest.TestCase):
         release.complete.assert_not_called()
 
     def test_lost_response_reuses_verified_asset(self):
-        release.complete.side_effect = TimeoutError
+        release.commit_operator_success.side_effect = TimeoutError
         with self.assertRaises(TimeoutError):
             release.confirm_production(self.args)
-        release.complete.side_effect = None
+        release.commit_operator_success.side_effect = None
         release.confirm_production(self.args)
         release.upload.assert_called_once()
 
@@ -160,10 +167,10 @@ class OperatorRuntimeTest(unittest.TestCase):
             release.confirm_production(self.args)
         release.complete.assert_not_called()
 
-    def test_workflow_can_close_while_asset_is_being_verified(self):
+    def test_other_operator_can_close_while_asset_is_being_verified(self):
         def concurrent_success(_, name, data):
             self.assets[name] = data
-            self.status[42] = "success"
+            self.github("deployments/42/statuses", {"state": "success", "description": release.OPERATOR_STATUS + "5"})
 
         release.upload.side_effect = concurrent_success
         release.confirm_production(self.args)
@@ -173,7 +180,7 @@ class OperatorRuntimeTest(unittest.TestCase):
     def test_concurrent_failure_is_not_reported_as_success(self):
         def concurrent_failure(_, name, data):
             self.assets[name] = data
-            self.status[42] = "failure"
+            self.github("deployments/42/statuses", {"state": "failure"})
 
         release.upload.side_effect = concurrent_failure
         with self.assertRaises(RuntimeError):
@@ -199,7 +206,7 @@ class OperatorRuntimeTest(unittest.TestCase):
             release.confirm_production(self.args)
         with self.assertRaisesRegex(RuntimeError, "Original delivery"):
             release.wait_for_receipt(self.args.tag, self.manifest)
-        self.status[42] = "success"
+        self.github("deployments/42/statuses", {"state": "success", "description": release.OPERATOR_STATUS + "5"})
         with self.assertRaisesRegex(RuntimeError, "Original delivery"):
             release.confirm_production(self.args)
         release.complete.assert_not_called()
@@ -215,13 +222,13 @@ class OperatorRuntimeTest(unittest.TestCase):
         release.api.side_effect = interrupted
         with self.assertRaises(TimeoutError):
             release.confirm_production(self.args)
-        self.assertEqual(self.status[42], "success")
+        self.assertEqual(self.history[0]["state"], "success")
         self.assertEqual(self.retired, [41])
         release.api.side_effect = self.github
         release.confirm_production(self.args)
         release.confirm_production(self.args)
         self.assertEqual(self.retired, [41, 40])
-        release.complete.assert_called_once()
+        release.commit_operator_success.assert_called_once()
         release.upload.assert_called_once()
         release.observe_manifest.assert_called_once()
 
@@ -229,11 +236,72 @@ class OperatorRuntimeTest(unittest.TestCase):
         image = self.observed["serving_pods"][0]["image"]
         workload = {"spec": {"template": {"spec": {"containers": [{"name": "api", "image": image}]}},
                              "selector": {"matchLabels": {"app": "api"}}}}
-        for conditions in ({"terminating": True, "serving": True}, {"ready": False, "serving": True}):
+        for conditions in ({"terminating": True}, {"terminating": True, "serving": True}, {"ready": False, "serving": True}):
             endpoints = [{"metadata": {"labels": {"kubernetes.io/service-name": "assistant-rh-api"}},
                           "endpoints": [{"conditions": conditions}]}]
             with self.assertRaisesRegex(RuntimeError, "still serve"):
                 release.serving_pods(workload, endpoints, [], image)
+
+    def test_no_workflow_success_for_pending_upload_after_policy_revocation(self):
+        def revoke(_, name, data):
+            self.assets[name] = data
+            self.policy["value"] = "other"
+
+        release.upload.side_effect = revoke
+        with self.assertRaisesRegex(RuntimeError, "validator"):
+            release.confirm_production(self.args)
+        self.assertIsNone(release.delivery_validation(self.args.tag, self.manifest))
+        self.assertEqual(len(self.history), 1)
+        release.commit_operator_success.assert_not_called()
+
+    def test_only_operator_commits_even_if_workflow_consumes_proof(self):
+        release.confirm_production(self.args)
+        release.wait_for_receipt(self.args.tag, self.manifest)
+        release.complete.assert_not_called()
+        self.assertEqual(len(self.history), 2)
+
+    def test_conflicting_decision_during_post_is_restored(self):
+        for state in ("failure", "inactive", "error"):
+            self.history = self.history[-1:]
+            self.assets.clear()
+
+            def race(path, data=None):
+                if data and data["state"] == "success":
+                    self.github(path, {"state": state})
+                return self.github(path, data)
+
+            release.api.side_effect = race
+            with self.subTest(state=state), self.assertRaisesRegex(RuntimeError, "Concurrent"):
+                release.confirm_production(self.args)
+            self.assertEqual(self.history[0]["state"], state)
+
+    def test_identical_concurrent_success_remains_valid(self):
+        def race(path, data=None):
+            if data and data["state"] == "success":
+                self.github(path, data)
+            return self.github(path, data)
+
+        release.api.side_effect = race
+        release.confirm_production(self.args)
+        self.assertTrue(release.delivery_validation(self.args.tag, self.manifest))
+
+    def test_policy_api_failures_never_trust_the_environment(self):
+        for response in (None, RuntimeError("HTTP 403")):
+            release.api.side_effect = [response]
+            with self.assertRaises(RuntimeError):
+                release.confirm_production(self.args)
+        release.upload.assert_not_called()
+        release.observe_manifest.assert_not_called()
+
+    def test_redelivery_cannot_hide_a_revoked_rc_behind_hermes_success(self):
+        stable = dict(self.manifest, runtime_verification={"kind": release.RUNTIME_KIND})
+        recovery = dict(self.manifest, candidate_manifest=stable)
+        release.read_manifest.side_effect = lambda name: stable if name == stable["tag"] else self.rc
+        release.receipt.side_effect = None
+        release.receipt.return_value = None
+        with patch.object(release, "runtime_receipt", return_value={"verified": True}):
+            with self.assertRaisesRegex(RuntimeError, "Original delivery"):
+                release.verify_origin(recovery)
 
     def test_new_operator_delivery_never_uses_legacy_receipt(self):
         self.manifest["operator_runtime"] = release.OPERATOR_KIND
