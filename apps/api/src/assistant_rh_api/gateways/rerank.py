@@ -1,4 +1,4 @@
-"""Albert rerank batches and an explicit, deterministic input-order fallback."""
+"""Rerank all batches with one provider, preserving input order as a last resort."""
 
 import math
 from collections.abc import Callable
@@ -9,7 +9,7 @@ import httpx
 from assistant_rh_api.core.errors import InferenceFailure
 from assistant_rh_api.core.models.inference import Attempt, RankedDocument, Reranking
 from assistant_rh_api.gateways.http import InferenceHTTP, invalid
-from assistant_rh_api.gateways.settings import Endpoint, RequestPolicy
+from assistant_rh_api.gateways.settings import Endpoint, RequestPolicy, validate_chain
 
 
 def _scores(size: int, offset: int) -> Callable[[Any], tuple[RankedDocument, ...]]:
@@ -43,11 +43,18 @@ def _scores(size: int, offset: int) -> Callable[[Any], tuple[RankedDocument, ...
 
 class RerankerGateway:
     def __init__(
-        self, client: httpx.AsyncClient, endpoint: Endpoint, *, policy: RequestPolicy = RequestPolicy(), fallback_on_error: bool = True
+        self,
+        client: httpx.AsyncClient,
+        endpoint: Endpoint,
+        fallback: Endpoint | None = None,
+        *,
+        policy: RequestPolicy = RequestPolicy(),
+        fallback_on_error: bool = True,
     ) -> None:
         if endpoint.provider != "albert":
             raise ValueError("reranker requires an Albert endpoint")
-        self._endpoint = endpoint
+        validate_chain(endpoint, fallback)
+        self._endpoints = (endpoint,) if fallback is None else (endpoint, fallback)
         self._http = InferenceHTTP(client, policy)
         self._fallback_on_error = fallback_on_error
 
@@ -59,25 +66,28 @@ class RerankerGateway:
         if not documents or top_k == 0:
             return Reranking((), ())
         attempts: list[Attempt] = []
-        ranked: list[RankedDocument] = []
-        deadline = self._http.deadline()
-        try:
-            for offset in range(0, len(documents), 40):
-                batch = documents[offset : offset + 40]
-                ranked.extend(
-                    await self._http.json(
-                        self._endpoint,
-                        "/rerank",
-                        {"model": self._endpoint.model, "query": query, "documents": list(batch), "top_n": len(batch)},
-                        _scores(len(batch), offset),
-                        attempts,
-                        deadline,
+        for endpoint in self._endpoints:
+            # Scores from different models are not comparable. Restart at batch zero.
+            ranked: list[RankedDocument] = []
+            deadline = self._http.deadline()
+            try:
+                for offset in range(0, len(documents), 40):
+                    batch = documents[offset : offset + 40]
+                    ranked.extend(
+                        await self._http.json(
+                            endpoint,
+                            "/rerank",
+                            {"model": endpoint.model, "query": query, "documents": list(batch), "top_n": len(batch)},
+                            _scores(len(batch), offset),
+                            attempts,
+                            deadline,
+                        )
                     )
-                )
-        except InferenceFailure:
-            if not self._fallback_on_error:
-                raise
-            fallback = tuple(RankedDocument(i, 1.0 - i * 0.001) for i in range(len(documents)))
-            return Reranking(fallback[:top_k], tuple(attempts), fallback=True)
-        ranked.sort(key=lambda document: (-document.score, document.index))
-        return Reranking(tuple(ranked[:top_k]), tuple(attempts))
+            except InferenceFailure:
+                continue
+            ranked.sort(key=lambda document: (-document.score, document.index))
+            return Reranking(tuple(ranked[:top_k]), tuple(attempts))
+        if not self._fallback_on_error:
+            raise InferenceFailure(tuple(attempts))
+        fallback = tuple(RankedDocument(i, 1.0 - i * 0.001) for i in range(len(documents)))
+        return Reranking(fallback[:top_k], tuple(attempts), fallback=True)

@@ -18,7 +18,7 @@ DOC = "00000000-0000-0000-0000-000000000463"
 SECTION = "00000000-0000-0000-0000-000000001463"
 
 
-@pytest.mark.parametrize("fallback", [False, True])
+@pytest.mark.parametrize("fallback", [False, True, "all"])
 async def test_real_runtime_wiring_nonstream_and_provider_fallback(repository_db, fallback):
     async with repository_db.transaction() as connection:
         await connection.execute(
@@ -50,6 +50,8 @@ async def test_real_runtime_wiring_nonstream_and_provider_fallback(repository_db
     def provider(request):
         payload = json.loads(request.content)
         calls.append((request.url.host, request.url.path, payload))
+        if fallback == "all" and request.url.host == "albert.invalid":
+            return httpx.Response(503)
         if request.url.path.endswith("/embeddings"):
             if fallback and request.url.host == "albert.invalid":
                 return httpx.Response(503, json={"error": "unavailable"})
@@ -58,10 +60,13 @@ async def test_real_runtime_wiring_nonstream_and_provider_fallback(repository_db
                 return httpx.Response(200, json={"data": [{"embedding": [1.0] + [0.0] * 3583}]})
             return httpx.Response(200, json={"data": [{"embedding": [1.0] + [0.0] * 1023}]})
         if request.url.path.endswith("/rerank"):
+            if fallback == "all":
+                assert payload["model"] == "qwen3-embedding-8b"
             return httpx.Response(200, json={"results": [{"index": i, "relevance_score": 0.9} for i in range(len(payload["documents"]))]})
-        if payload["model"] == "openweight-medium":
-            answer = '{"intent":"rag_query", "confidence": 0.9}'
-        elif payload["model"] == "synthetic-selector":
+        chat_calls = sum(host == "scaleway.invalid" and path.endswith("/chat/completions") for host, path, _ in calls)
+        if payload["model"] == "openweight-medium" or (fallback == "all" and chat_calls == 1):
+            answer = '{"intent":"rag_query", "confidence": 0.9, "reformulated_query": "Congés annuels"}'
+        elif payload["model"] == "synthetic-selector" or (fallback == "all" and chat_calls == 2):
             answer = '{"selected_ids":[0]}'
         else:
             if fallback and request.url.host == "albert.invalid":
@@ -103,9 +108,22 @@ async def test_real_runtime_wiring_nonstream_and_provider_fallback(repository_db
     assert embedding_hosts[0] == "albert.invalid"
     assert embedding_hosts[-1] == ("scaleway.invalid" if fallback else "albert.invalid")
     assert any(path.endswith("/rerank") for _, path, _ in calls)
+    if fallback == "all":
+        assert [p["model"] for h, _, p in calls if h == "scaleway.invalid"] == [
+            "gpt-oss-120b",
+            "bge-multilingual-gemma2",
+            "qwen3-embedding-8b",
+            "gpt-oss-120b",
+            "gpt-oss-120b",
+        ]
+        assert all(p["input"] == "Congés annuels" for _, path, p in calls if path.endswith("/embeddings"))
+        query = next(event for event in run.events if event.stage == "query-processor")
+        assert query.output_ref["diagnostics"]["classification_status"] == "completed"
     generation_calls = [payload for _, _, payload in calls if payload.get("model") in ("synthetic-generator", "gpt-oss-120b")]
     assert generation_calls[-1]["model"] == ("gpt-oss-120b" if fallback else "synthetic-generator")
-    assert all("Congés synthétiques." in payload["messages"][-1]["content"] for payload in generation_calls)
+    if fallback == "all":
+        generation_calls = generation_calls[2:]  # Skip classification and selection on the same model.
+    assert generation_calls and all("Congés synthétiques." in payload["messages"][-1]["content"] for payload in generation_calls)
 
 
 async def test_app_lifespan_owns_real_chat_service_and_closes_resources(repository_dsn):

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.15.7
+
+- En cas de panne d’Albert, l’API utilise GPT-OSS 120B chez Scaleway pour
+  la classification, la reformulation et la sélection des sources.
+- Le reclassement reprend tous les candidats via Qwen3 Embedding 8B chez
+  Scaleway avant de revenir à l’ordre initial si les deux services échouent.
+
 ## 0.15.6
 
 - En cas d’indisponibilité d’Albert avant le début de la réponse, la génération
