@@ -64,6 +64,9 @@ Valider les seuils réels sur la sonde de staging avant promotion.
 
 Une fermeture réseau n'est lancée qu'une fois. Elle dispose du délai restant
 plus 150 ms de grâce, plafonné à 200 ms et au délai réseau configuré.
-Après un refus explicite, seule une nouvelle sélection valide peut rétablir
-des sources. En cas d'interruption, les métriques de l'étape indiquent
+La fermeture et la lecture partagent cette échéance. Une tâche qui tarde à
+s’annuler reste suivie en arrière-plan sans retarder la réponse.
+Après un refus explicite, seule une liste d’indices entiers valides peut
+rétablir des sources. Un booléen, une chaîne ou un indice hors plage invalide
+la liste entière. En cas d'interruption, les métriques de l'étape indiquent
 `interruption` et les tentatives de chat, sans le contenu des requêtes.

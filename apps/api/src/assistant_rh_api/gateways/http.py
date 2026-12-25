@@ -39,6 +39,25 @@ def decode_json(raw: bytes | str) -> Any:
         raise invalid() from None
 
 
+_pending_cleanup: set[asyncio.Task[Any]] = set()
+
+
+def _reap_cleanup(task: asyncio.Task[Any]) -> None:
+    _pending_cleanup.discard(task)
+    if not task.cancelled():
+        task.exception()
+
+
+async def _join_until(task: asyncio.Task[Any], deadline: float) -> None:
+    # asyncio.wait does not wait for a cancelled task's own finally blocks.
+    if not task.done():
+        await asyncio.wait({task}, timeout=max(0.0, deadline - asyncio.get_running_loop().time()))
+    if not task.done():
+        _pending_cleanup.add(task)
+        task.add_done_callback(_reap_cleanup)
+        raise TimeoutError
+
+
 class CancellationSafeStream(httpx.AsyncByteStream):
     """Own reads and bounded cleanup, including HTTPX's automatic EOF close."""
 
@@ -72,16 +91,24 @@ class CancellationSafeStream(httpx.AsyncByteStream):
         if self._deadline is not None:
             remaining = max(0.0, self._deadline - asyncio.get_running_loop().time())
             timeout = min(timeout, 0.2, remaining + 0.15)
-        async with asyncio.timeout(timeout):
+        deadline = asyncio.get_running_loop().time() + timeout
+        close = asyncio.create_task(self._stream.aclose())
+        try:
             try:
-                # Close the connection before interrupting a pending read. Its
-                # error handler then sees a fully closed stream, not half-close.
-                await self._stream.aclose()
-            finally:
-                if self._reading is not None:
-                    if not self._reading.done():
-                        self._reading.cancel()
-                    await asyncio.gather(self._reading, return_exceptions=True)
+                await _join_until(close, deadline)
+            except TimeoutError:
+                close.cancel()
+                raise
+            close.result()
+        finally:
+            # Give the transport first chance to close, then cancel its read.
+            # Both operations share the same deadline, even on timeout.
+            if self._reading is not None:
+                if not self._reading.done():
+                    self._reading.cancel()
+                await _join_until(self._reading, deadline)
+                if not self._reading.cancelled():
+                    self._reading.exception()
 
     async def aclose(self) -> None:
         # AnyIO shielding alone cannot resist Task.cancel()/asyncio.timeout().

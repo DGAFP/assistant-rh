@@ -158,7 +158,7 @@ class Pipeline:
         )
         selected = await context.stage(
             "context-selector",
-            lambda: self._selector.select(query, aggregated.sections, ministry, today=context.today),
+            lambda: self._selector.select(query, aggregated.sections, ministry, today=context.today, strict=attempt == "selector_retry"),
             project=selection_trace,
             measure=selection_metrics,
             export=lambda result: selection_export(result, candidates=aggregated.sections),
