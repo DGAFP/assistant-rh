@@ -57,9 +57,10 @@ def resolve_ministry_id(doc_ref: str | None) -> str:
 
 def load_expected_docs(path: Path) -> dict[int, list[str]]:
     """Charge le mapping ``{record_id: [patterns]}`` depuis le fichier JSON."""
-    if not path.exists():
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return {}
-    payload = json.loads(path.read_text(encoding="utf-8"))
     mapping: dict[int, list[str]] = {}
     for key, patterns in payload.items():
         if str(key).startswith("_"):

@@ -138,11 +138,11 @@ class _MockPipeline:
     last_result: _MockResult
     last_full_prompt: str = "You are an HR assistant"
     last_system_prompt: str = "System prompt"
-    _context_builder = _MockContextBuilder()
+    context_builder = _MockContextBuilder()
 
     def __init__(self, result: _MockResult):
         self.last_result = result
-        self._timing = result.timing
+        self.timing = result.timing
 
 
 class _MockRuntimeConfig:

@@ -11,7 +11,9 @@ import pytest
 
 from scripts.conformance.sql_search_attribution import (
     InferenceTape,
+    evaluate,
     evaluate_prompt_candidate,
+    load_baseline_module,
     prompt_variant,
     request_identity,
     served_context_variant,
@@ -345,3 +347,26 @@ def test_served_context_variant_preserves_system_prompt_and_options():
     changed["messages"][0]["content"] = "Other rules"
     with pytest.raises(AssertionError, match="system prompt"):
         served_context_variant(json.dumps(body), json.dumps(changed))
+
+
+def test_load_baseline_module_enforces_allowlist_and_directory_confinement(tmp_path):
+    import sys
+
+    (tmp_path / "pool.py").write_text("VALUE = 42\n", encoding="utf-8")
+    mod = load_baseline_module(tmp_path, "pool")
+    assert mod.VALUE == 42
+    with pytest.raises(ValueError, match="Unsupported baseline module"):
+        load_baseline_module(tmp_path, "../pool")
+    with pytest.raises(FileNotFoundError):
+        load_baseline_module(tmp_path, "search_store")
+    (tmp_path / "search_store.py").write_text("raise RuntimeError('boom')\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="boom"):
+        load_baseline_module(tmp_path, "search_store")
+    assert "sql_attribution_baseline_search_store" not in sys.modules
+
+
+@pytest.mark.anyio
+async def test_evaluate_rejects_inline_baseline_sources():
+    manifest = {"allow_live_inference": True, "baseline_sources": {"pool": "x = 1"}}
+    with pytest.raises(ValueError, match="baseline_modules_dir"):
+        await evaluate(manifest, lambda value: None)

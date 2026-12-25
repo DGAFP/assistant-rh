@@ -194,12 +194,12 @@ def record_legacy(case, dsn, config):
         patch.object(db_helpers, "datetime", FrozenDate),
     ):
         pipe = Pipeline(config, dsn=dsn)
-        attach_search(pipe._retriever, case["stores"])
-        attach_content(pipe._aggregator, pipe._context_builder, case["stores"])
+        attach_search(pipe.retriever, case["stores"])
+        attach_content(pipe.aggregator, pipe.context_builder, case["stores"])
         observe(pipe._query_processor, "process", "query-processor", query_output)
-        observe(pipe._retriever, "retrieve", "retriever", plain)
-        observe(pipe._aggregator, "aggregate_with_diagnostics", "section-aggregator", aggregation_output)
-        builder = pipe._context_builder
+        observe(pipe.retriever, "retrieve", "retriever", plain)
+        observe(pipe.aggregator, "aggregate_with_diagnostics", "section-aggregator", aggregation_output)
+        builder = pipe.context_builder
         observe(
             builder, "build", "context-builder", lambda items: context_output(items, builder.last_resolved_refs, builder.format_for_prompt(items))
         )

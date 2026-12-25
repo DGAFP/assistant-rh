@@ -278,16 +278,18 @@ def classify_source_label(label: str, ministere: str = "") -> str:
 
 
 def read_csv_rows(path: Path) -> list[dict[str, str]]:
-    if not path.exists():
-        raise ValueError(f"Input file not found: {path}")
-    sample = path.read_text(encoding="utf-8-sig")[:4096]
-    first_line = sample.splitlines()[0] if sample.splitlines() else ""
     try:
-        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
-    except csv.Error:
-        dialect = csv.excel_tab if "\t" in first_line else csv.excel
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        return list(csv.DictReader(handle, dialect=dialect))
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            sample = handle.read(4096)
+            first_line = sample.splitlines()[0] if sample.splitlines() else ""
+            try:
+                dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
+            except csv.Error:
+                dialect = csv.excel_tab if "\t" in first_line else csv.excel
+            handle.seek(0)
+            return list(csv.DictReader(handle, dialect=dialect))
+    except FileNotFoundError as exc:
+        raise ValueError(f"Input file not found: {path}") from exc
 
 
 def resolve_column_map(fieldnames: Sequence[str], overrides: Mapping[str, str] | None = None) -> dict[str, str]:

@@ -92,7 +92,10 @@ def parse_classification(raw: str) -> dict[str, Any]:
     intent_str = data.get("intent", "rag_query")
     if isinstance(intent_str, (list, dict)):
         raise ClassificationFailure("invalid_response") from TypeError("Expected a scalar intent")
-    intent = Intent(intent_str) if intent_str in Intent._value2member_map_ else Intent.RAG_QUERY
+    try:
+        intent = Intent(intent_str)
+    except ValueError:
+        intent = Intent.RAG_QUERY
     theme = data.get("theme")
     if theme and theme not in AVAILABLE_THEMES:
         theme = "autre"

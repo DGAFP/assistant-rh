@@ -116,7 +116,7 @@ def _run_health_check_inline() -> dict:
                                "message": "API OK" if r.status_code == 200 else f"HTTP {r.status_code}"}
         else:
             health["Albert"] = {"status": "warning", "message": "Clé non configurée"}
-    except:
+    except requests.RequestException:
         health["Albert"] = {"status": "error", "message": "Timeout/Erreur"}
     
     # Scaleway
@@ -129,7 +129,7 @@ def _run_health_check_inline() -> dict:
                                  "message": "API OK" if r.status_code == 200 else f"HTTP {r.status_code}"}
         else:
             health["Scaleway"] = {"status": "warning", "message": "Clé non configurée"}
-    except:
+    except requests.RequestException:
         health["Scaleway"] = {"status": "error", "message": "Timeout/Erreur"}
     
     return health
