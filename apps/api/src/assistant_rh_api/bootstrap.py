@@ -81,7 +81,8 @@ def create_chat_service(
             embeddings["bge_scaleway"] = EmbeddingGateway(client, scaleway_embed)
         # One bounded attempt per provider, leaving room for retrieval and generation.
         analysis_policy = RequestPolicy(timeout=4, total_timeout=4, max_attempts=1)
-        backup = endpoint("scaleway", "gpt-oss-120b") if scaleway_embed is not None else None
+        allow_analysis = environment.get("API_ALLOW_SCALEWAY_ANALYSIS", "").strip().lower() in {"1", "true", "yes"}
+        backup = endpoint("scaleway", "gpt-oss-120b") if allow_analysis and scaleway_embed is not None else None
         intent_llm = ChatGateway(client, endpoint("albert", config.query_processor.intent_model), backup, policy=analysis_policy)
         selector_primary = endpoint(config.selector.provider.value, config.selector.model)
         selector_llm = ChatGateway(client, selector_primary, backup if selector_primary.provider == "albert" else None, policy=analysis_policy)

@@ -42,9 +42,11 @@ def decode_json(raw: bytes | str) -> Any:
 class CancellationSafeStream(httpx.AsyncByteStream):
     """Own reads and bounded cleanup, including HTTPX's automatic EOF close."""
 
-    def __init__(self, stream: httpx.AsyncByteStream, timeout: float) -> None:
+    def __init__(self, stream: httpx.AsyncByteStream, timeout: float, *, deadline: float | None = None) -> None:
         self._stream = stream
         self._timeout = timeout
+        self._deadline = deadline
+        self._closing: asyncio.Task[None] | None = None
         self._reading: asyncio.Task[bytes] | None = None
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
@@ -66,22 +68,29 @@ class CancellationSafeStream(httpx.AsyncByteStream):
             yield chunk
 
     async def _close(self) -> None:
-        async with asyncio.timeout(self._timeout):
+        timeout = self._timeout
+        if self._deadline is not None:
+            remaining = max(0.0, self._deadline - asyncio.get_running_loop().time())
+            timeout = min(timeout, 0.2, remaining + 0.15)
+        async with asyncio.timeout(timeout):
             try:
                 # Close the connection before interrupting a pending read. Its
                 # error handler then sees a fully closed stream, not half-close.
                 await self._stream.aclose()
-                if self._reading is not None:
-                    await asyncio.gather(self._reading, return_exceptions=True)
             finally:
-                if self._reading is not None and not self._reading.done():
-                    self._reading.cancel()
+                if self._reading is not None:
+                    if not self._reading.done():
+                        self._reading.cancel()
                     await asyncio.gather(self._reading, return_exceptions=True)
 
     async def aclose(self) -> None:
         # AnyIO shielding alone cannot resist Task.cancel()/asyncio.timeout().
         # Keep ownership of a bounded child task until cleanup has finished.
-        closing = asyncio.create_task(self._close())
+        if self._closing is not None and self._closing.done():
+            return
+        if self._closing is None:
+            self._closing = asyncio.create_task(self._close())
+        closing = self._closing
         cancelled = None
         with anyio.CancelScope(shield=True):
             while not closing.done():
@@ -135,7 +144,9 @@ class InferenceHTTP:
             async with asyncio.timeout(self.remaining(deadline)):
                 response = await self.client.send(request, stream=True, follow_redirects=False)
             assert isinstance(response.stream, httpx.AsyncByteStream)
-            response.stream = CancellationSafeStream(response.stream, self.policy.timeout)
+            # Leave a small grace for pool cleanup even at EOF on the deadline.
+            # Never spend a second full provider timeout on a stalled close.
+            response.stream = CancellationSafeStream(response.stream, self.policy.timeout, deadline=deadline)
             status = response.status_code
             if status == 429:
                 raise WireFailure("rate_limited", status)
@@ -166,7 +177,7 @@ class InferenceHTTP:
             raise
         finally:
             operation = {"/chat/completions": "chat", "/embeddings": "embeddings", "/rerank": "rerank"}.get(path, "other")
-            observe(Observation("provider", operation, outcome, time.monotonic() - started, endpoint.provider))
+            observe(Observation("provider", operation, outcome, time.monotonic() - started, endpoint.provider, endpoint.model))
             if response is not None:
                 try:
                     await response.aclose()

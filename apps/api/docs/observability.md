@@ -47,7 +47,9 @@ Avant ce changement, analyse et sélection utilisaient chacune les valeurs
 par défaut du chat (120 s par tentative, deux tentatives, 240 s par fournisseur).
 
 Pour chacune de ces deux étapes, une tentative de 4 s maximum par fournisseur.
-Si Albert échoue et que Scaleway est configuré, la requête est reprise par
+La reprise exige la clé Scaleway et `API_ALLOW_SCALEWAY_ANALYSIS=true`, à activer
+uniquement après autorisation de transmettre historique et extraits candidats.
+Dans ce cas, si Albert échoue, la requête est reprise par
 GPT-OSS 120B. La sélection déjà configurée sur Scaleway reste à fournisseur
 unique. Ces limites s'appliquent également aux requêtes sans flux. Les modes
 dégradés existants après épuisement des fournisseurs restent inchangés.
@@ -59,3 +61,9 @@ déconnexions. Ne pas exporter de questions ou de documents pour ce contrôle.
 Le test `test_time_to_first_text_with_slow_analysis` simule séparément une
 attente de 5 s à chaque étape avec un plafond réduit à 50 ms pour les tests.
 Valider les seuils réels sur la sonde de staging avant promotion.
+
+Une fermeture réseau n'est lancée qu'une fois. Elle dispose du délai restant
+plus 150 ms de grâce, plafonné à 200 ms et au délai réseau configuré.
+Après un refus explicite, seule une nouvelle sélection valide peut rétablir
+des sources. En cas d'interruption, les métriques de l'étape indiquent
+`interruption` et les tentatives de chat, sans le contenu des requêtes.

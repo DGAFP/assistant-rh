@@ -14,9 +14,25 @@ class Observation:
     outcome: str
     seconds: float = 0
     provider: str = "none"
+    model: str = ""
 
 
 _observer: ContextVar[Callable[[Observation], None] | None] = ContextVar("api_observer", default=None)
+
+
+@contextmanager
+def capture_chat_attempts() -> Iterator[list[Observation]]:
+    attempts: list[Observation] = []
+    parent = _observer.get()
+
+    def capture(event: Observation) -> None:
+        if event.kind == "provider" and event.name == "chat":
+            attempts.append(event)
+        if parent is not None:
+            parent(event)
+
+    with observing(capture):
+        yield attempts
 
 
 @contextmanager
