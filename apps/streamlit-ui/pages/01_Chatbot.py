@@ -569,7 +569,7 @@ def upsert_reviews(turn_ids: list[str], reviewed: bool):
         existing_notes = {}
         existing_questions = {}
         existing_answers = {}
-        if REVIEWS_CSV.exists():
+        try:
             with REVIEWS_CSV.open("r", newline="", encoding="utf-8") as f:
                 for r in csv.DictReader(f):
                     existing[r["turn_id"]] = r["reviewed"] == "True"
@@ -579,6 +579,8 @@ def upsert_reviews(turn_ids: list[str], reviewed: bool):
                     existing_questions[r["turn_id"]] = r.get("question", "")
                     # Charger la réponse si elle existe
                     existing_answers[r["turn_id"]] = r.get("answer", "")
+        except FileNotFoundError:
+            pass
         # maj
         for tid in turn_ids:
             existing[tid] = reviewed
@@ -1473,7 +1475,7 @@ if query:
                         refs_in_context += 1
 
                 # Count resolved refs (actually injected from DGAFP into context)
-                refs_injected = len(getattr(pipeline_v3._context_builder, "last_resolved_refs", {}) or {})
+                refs_injected = len(getattr(pipeline_v3.context_builder, "last_resolved_refs", {}) or {})
 
                 # Extract legal refs + convert context items for pill display
                 legal_refs_for_display, legal_refs_v3 = extract_legal_refs_for_display(v3_response, context_items)

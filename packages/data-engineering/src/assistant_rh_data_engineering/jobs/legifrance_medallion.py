@@ -161,8 +161,11 @@ def main() -> int:
     cids_path = Path(args.article_cids_json)
     if not cids_path.is_absolute():
         cids_path = REPO_ROOT / cids_path
-    if cids_path.exists():
+    try:
         cache_payload = json.loads(cids_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        print(f"[warn] cache CIDs introuvable ({cids_path}) : identités non stabilisées (cid = ID de version).")
+    else:
         mapping: dict[str, str] = {}
         for entry in cache_payload.get("articles") or []:
             chronical = str(entry.get("cid") or "").strip().upper()
@@ -175,8 +178,6 @@ def main() -> int:
         config.bronze.article_cid_mapping = mapping
         if not mapping:
             print(f"[warn] {cids_path.name} sans clé 'articles' (ancien format) : identités non stabilisées (cid = ID de version).")
-    else:
-        print(f"[warn] cache CIDs introuvable ({cids_path}) : identités non stabilisées (cid = ID de version).")
 
     if args.single_chunk_per_article:
         config.gold.single_chunk_per_article = True

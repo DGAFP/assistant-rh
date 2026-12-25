@@ -9,15 +9,16 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import importlib.util
 import json
 import os
 import sys
-import types
 from collections import defaultdict
 from collections.abc import Mapping
 from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import datetime
+from pathlib import Path
 from unittest.mock import patch
 
 import httpx
@@ -198,9 +199,34 @@ class InferenceTape(httpx.AsyncBaseTransport):
             await self.network.aclose()
 
 
+BASELINE_MODULE_NAMES = ("pool", "search_store")
+
+
+def load_baseline_module(baseline_dir: str | Path, name: str):
+    """Load an allowlisted baseline module from a verified local directory."""
+    if name not in BASELINE_MODULE_NAMES:
+        raise ValueError(f"Unsupported baseline module: {name}")
+    root = Path(baseline_dir).resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"Baseline modules directory not found: {root}")
+    module_path = (root / f"{name}.py").resolve()
+    if not module_path.is_relative_to(root) or not module_path.is_file():
+        raise FileNotFoundError(f"Baseline module file not found inside {root}: {name}.py")
+    module_name = "sql_attribution_baseline_" + name
+    spec = importlib.util.spec_from_file_location(module_name, module_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load baseline module from {module_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 async def evaluate(manifest, emit):
     if manifest.get("allow_live_inference") is not True:
         raise PermissionError("Explicit live-inference approval required")
+    if "baseline_sources" in manifest:
+        raise ValueError("Inline baseline_sources execution is disallowed; supply baseline_modules_dir instead")
     from assistant_rh_api import bootstrap
     from assistant_rh_api.core.models.chat import ChatInput, RunContext
     from assistant_rh_api.core.rag_configuration import RAGConfigurationService
@@ -213,12 +239,10 @@ async def evaluate(manifest, emit):
 
     dsn = os.environ["SCW_POSTGRES_DSN"]
     assert conninfo_to_dict(dsn)["host"] == manifest["expected_database_host"]
-    baseline = {}
-    for name in ("pool", "search_store"):
-        module = types.ModuleType("sql_attribution_baseline_" + name)
-        sys.modules[module.__name__] = module
-        exec(manifest["baseline_sources"][name], module.__dict__)
-        baseline[name] = module
+    baseline_dir = manifest.get("baseline_modules_dir")
+    if not baseline_dir:
+        raise ValueError("baseline_modules_dir is required")
+    baseline = {name: load_baseline_module(baseline_dir, name) for name in BASELINE_MODULE_NAMES}
 
     @dataclass
     class Captured(RunContext):
