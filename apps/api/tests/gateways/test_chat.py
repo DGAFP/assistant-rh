@@ -495,3 +495,64 @@ async def test_stream_reports_usage_and_does_not_leak_it_into_next_request():
             second = [event async for event in stream]
     assert first[-1].usage == TokenUsage(10, 4, 14)
     assert second[-1].usage is None
+
+
+@pytest.mark.parametrize("backup_slow", [False, True])
+async def test_analysis_slow_success_switches_once_before_content(backup_slow):
+    calls = []
+
+    async def handle(request):
+        calls.append(request.url.host)
+        if backup_slow or request.url.host == "albert.test":
+            await asyncio.sleep(5)
+        return httpx.Response(200, json=reply())
+
+    policy = RequestPolicy(timeout=0.05, total_timeout=0.05, max_attempts=1)
+    async with asyncio.timeout(2), httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        gateway = ChatGateway(client, ALBERT, SCALEWAY, policy=policy)
+        if backup_slow:
+            with pytest.raises(InferenceFailure) as failure:
+                await gateway.complete(REQUEST)
+            assert [a.error for a in failure.value.attempts] == ["timeout", "timeout"]
+        else:
+            result = await gateway.complete(REQUEST)
+            assert result.provider == "scaleway"
+            assert [a.error for a in result.attempts] == ["timeout", None]
+    assert calls == ["albert.test", "scaleway.test"]
+
+
+@pytest.mark.parametrize("slow_stage", [None, "INTENT", "SELECT"])
+async def test_time_to_first_text_with_slow_analysis(slow_stage):
+    from assistant_rh_api.core.models.chat import ChatInput
+
+    from apps.api.tests.auth_fakes import service
+    from apps.api.tests.chat_fakes import Runtime
+
+    runtime = Runtime()
+    original = runtime.llm.complete
+    calls = []
+
+    async def handle(request):
+        stage = json.loads(request.content)["messages"][0]["content"].split()[0]
+        calls.append((stage, request.url.host))
+        if stage == slow_stage and request.url.host == "albert.test":
+            await asyncio.sleep(5)
+        body = {"intent": "rag_query", "confidence": 0.9} if stage == "INTENT" else {"selected_ids": [0]}
+        return httpx.Response(200, json=reply(json.dumps(body)))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        gateway = ChatGateway(client, ALBERT, SCALEWAY, policy=replace(POLICY, total_timeout=0.05))
+
+        async def infer(request):
+            if request.messages[0].content.startswith(("INTENT", "SELECT")):
+                return await gateway.complete(request)
+            return await original(request)
+
+        runtime.llm.complete = infer
+        runtime.clock.monotonic = asyncio.get_running_loop().time
+        auth = (await service().login("beta", "password", "local")).context
+        async with asyncio.timeout(2):
+            run, _ = await runtime.service.complete(ChatInput("assistant-rh", "Question RH"), auth, stream=True)
+    assert run.status == "completed" and run.sources
+    assert 0 <= run.metrics.first_token_ms < 2000
+    assert [stage for stage, host in calls if host == "scaleway.test"] == ([slow_stage] if slow_stage else [])

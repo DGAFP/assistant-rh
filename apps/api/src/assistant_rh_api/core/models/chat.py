@@ -75,6 +75,7 @@ class RunContext:
     export_stages: list[StageTraceExport] = field(default_factory=list)
     diagnostics: dict[str, JsonValue] = field(default_factory=dict)
     partial_answer: str = ""
+    first_text_deadline: asyncio.Timeout | None = field(default=None, init=False, repr=False)
     started_at: float = field(init=False)
     first_token_at: float | None = None
     generation_started_at: float | None = None
@@ -102,6 +103,8 @@ class RunContext:
     def first_token(self) -> None:
         if self.first_token_at is None:
             self.first_token_at = self.clock.monotonic()
+            if self.first_text_deadline is not None and not self.first_text_deadline.expired():
+                self.first_text_deadline.reschedule(None)
 
     async def delta(self, text: str) -> None:
         self.cancellation.checkpoint()
