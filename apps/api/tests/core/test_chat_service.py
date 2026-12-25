@@ -295,3 +295,83 @@ async def test_run_author_comes_from_the_verified_principal():
     assert runtime.runs.rows[run.turn_id].author_user_id == context.user_id
     group_run, _ = await runtime.service.complete(ChatInput("assistant-rh", "Question RH"), await auth())
     assert group_run.author_user_id is None
+
+
+@pytest.mark.parametrize("prefix", ["INTENT", "SELECT"])
+async def test_first_text_budget_cancels_stalled_analysis(monkeypatch, prefix):
+    monkeypatch.setattr("assistant_rh_api.core.chat.FIRST_TEXT_SECONDS", 0.1)
+    runtime = Runtime()
+    original = runtime.llm.complete
+    stopped = []
+
+    async def delayed(request):
+        if request.messages[0].content.startswith(prefix):
+            try:
+                await asyncio.sleep(5)
+            finally:
+                stopped.append(prefix)
+        return await original(request)
+
+    runtime.llm.complete = delayed
+    async with asyncio.timeout(2):
+        with pytest.raises(ApplicationError):
+            await runtime.service.complete(ChatInput("assistant-rh", "Question RH"), await auth(), stream=True)
+    (run,) = runtime.runs.rows.values()
+    assert stopped == [prefix]
+    assert run.status == "failed" and not run.sources and not run.answer
+    assert run.diagnostics["first_text_timeout_seconds"] == 0.1
+
+
+async def test_first_text_disarms_budget_for_remaining_stream(monkeypatch):
+    monkeypatch.setattr("assistant_rh_api.core.chat.FIRST_TEXT_SECONDS", 0.1)
+    runtime = Runtime()
+
+    class SlowSink:
+        async def publish(self, event):
+            if event.text:
+                await asyncio.sleep(0.06)
+
+    run, _ = await runtime.service.complete(ChatInput("assistant-rh", "Question RH"), await auth(), stream=True, sink=SlowSink())
+    assert run.status == "completed" and run.answer.startswith("Réponse")
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "timeout",
+        "invalid",
+        '{"selected_ids":[false]}',
+        '{"selected_ids":"10"}',
+        '{"selected_ids":[0,true]}',
+        '{"selected_ids":[0,999]}',
+        '{"selected_ids":[],"selected_indices":[0]}',
+        '{"selected_ids":["0"]}',
+        '{"selected_ids":[],"selected_ids":[0]}',
+        '```json\n{"selected_ids":[0]}\n```\n```json\n{"selected_ids":[]}\n```',
+        '{"selected_ids":[0]} {"selected_ids":[]}',
+    ],
+)
+async def test_retry_cannot_restore_rejected_sources_without_valid_selection(stream, failure):
+    runtime = Runtime()
+    runtime.llm.selector_responses = ['{"selected_ids":[]}', failure]
+    original = runtime.llm.complete
+
+    async def infer(request):
+        if request.messages[0].content.startswith("SELECT") and len(runtime.llm.selector_responses) == 1 and failure == "timeout":
+            raise InferenceFailure((Attempt("albert", "model-a", "timeout"), Attempt("scaleway", "model-b", "timeout")))
+        return await original(request)
+
+    runtime.llm.complete = infer
+    run, _ = await runtime.service.complete(ChatInput("assistant-rh", "Question"), await auth(), stream=stream)
+    assert run.diagnostics["selector_retry_triggered"] and not run.diagnostics["selector_retry_succeeded"]
+    assert run.diagnostics["selector_all_rejected"] and not run.sources
+    assert "pas trouvé" in run.answer
+    assert not any(r.messages[0].content.startswith("GENERATE") for r in runtime.llm.calls)
+
+
+async def test_single_fenced_selection_can_replace_rejection():
+    runtime = Runtime()
+    runtime.llm.selector_responses = ['{"selected_ids":[]}', '```json\n{"selected_ids":[0]}\n```']
+    run, _ = await runtime.service.complete(ChatInput("assistant-rh", "Question"), await auth())
+    assert run.sources and run.diagnostics["selector_retry_succeeded"]

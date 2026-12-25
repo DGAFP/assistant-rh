@@ -37,3 +37,36 @@ Les règles et dashboards associés sont dans `assistant-rh-infra/monitoring`.
 La livraison du code, son activation par le chart, puis l’ingestion dans Cockpit
 sont trois vérifications distinctes. L’ouverture du listener seule ne prouve
 pas le bon fonctionnement d’un dashboard ou des notifications.
+
+### Délai du premier texte en flux (#698)
+
+Le budget de 25 s commence au chargement de la configuration et s'arrête au
+premier texte produit. Il ne couvre ni l'authentification, ni le transport vers
+le client, ni la persistance finale. La sonde conserve son délai de 30 s.
+Avant ce changement, analyse et sélection utilisaient chacune les valeurs
+par défaut du chat (120 s par tentative, deux tentatives, 240 s par fournisseur).
+
+Pour chacune de ces deux étapes, une tentative de 4 s maximum par fournisseur.
+La reprise exige la clé Scaleway et `API_ALLOW_SCALEWAY_ANALYSIS=true`, à activer
+uniquement après autorisation de transmettre historique et extraits candidats.
+Dans ce cas, si Albert échoue, la requête est reprise par
+GPT-OSS 120B. La sélection déjà configurée sur Scaleway reste à fournisseur
+unique. Ces limites s'appliquent également aux requêtes sans flux. Les modes
+dégradés existants après épuisement des fournisseurs restent inchangés.
+
+En cas d'expiration globale, chercher un tour en échec avec le diagnostic
+`first_text_timeout_seconds` et l'étape interrompue. Comparer les tentatives
+(fournisseur, modèle, erreur) et `assistant_rh_sse_first_text_seconds` aux
+déconnexions. Ne pas exporter de questions ou de documents pour ce contrôle.
+Le test `test_time_to_first_text_with_slow_analysis` simule séparément une
+attente de 5 s à chaque étape avec un plafond réduit à 50 ms pour les tests.
+Valider les seuils réels sur la sonde de staging avant promotion.
+
+Une fermeture réseau n'est lancée qu'une fois. Elle dispose du délai restant
+plus 150 ms de grâce, plafonné à 200 ms et au délai réseau configuré.
+La fermeture et la lecture partagent cette échéance. Une tâche qui tarde à
+s’annuler reste suivie en arrière-plan sans retarder la réponse.
+Après un refus explicite, seule une liste d’indices entiers valides peut
+rétablir des sources. Un booléen, une chaîne ou un indice hors plage invalide
+la liste entière. En cas d'interruption, les métriques de l'étape indiquent
+`interruption` et les tentatives de chat, sans le contenu des requêtes.

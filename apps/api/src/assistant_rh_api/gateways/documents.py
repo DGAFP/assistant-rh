@@ -103,7 +103,7 @@ class S3Documents:
                 # HTTPX also closes at EOF, before our finally block. Protect
                 # that path as well as explicit close on errors/early exit.
                 assert isinstance(response.stream, httpx.AsyncByteStream)
-                response.stream = CancellationSafeStream(response.stream, CLOSE_TIMEOUT_SECONDS)
+                response.stream = CancellationSafeStream(response.stream, CLOSE_TIMEOUT_SECONDS, pooled="network_stream" in response.extensions)
                 if response.status_code == 404:
                     raise DocumentNotFound()
                 if response.status_code != 200:
