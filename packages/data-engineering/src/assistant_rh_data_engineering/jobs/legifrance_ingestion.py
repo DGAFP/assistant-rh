@@ -29,9 +29,11 @@ def read_json(path: Path) -> dict[str, Any]:
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [json.loads(line) for line in raw.splitlines() if line.strip()]
 
 
 def chunked(items: list[dict[str, Any]], size: int) -> list[list[dict[str, Any]]]:
@@ -100,8 +102,10 @@ def load_artifacts(
             document_path = silver_documents_dir / f"{short_id}.document.json"
             sections_path = silver_sections_dir / f"{short_id}.sections.jsonl"
             chunks_path = gold_chunks_dir / f"{short_id}.chunks.jsonl"
-            if document_path.exists():
+            try:
                 documents.append(read_json(document_path))
+            except FileNotFoundError:
+                pass
             sections.extend(read_jsonl(sections_path))
             chunks.extend(read_jsonl(chunks_path))
         return documents, sections, chunks

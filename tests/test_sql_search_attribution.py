@@ -350,6 +350,8 @@ def test_served_context_variant_preserves_system_prompt_and_options():
 
 
 def test_load_baseline_module_enforces_allowlist_and_directory_confinement(tmp_path):
+    import sys
+
     (tmp_path / "pool.py").write_text("VALUE = 42\n", encoding="utf-8")
     mod = load_baseline_module(tmp_path, "pool")
     assert mod.VALUE == 42
@@ -357,6 +359,10 @@ def test_load_baseline_module_enforces_allowlist_and_directory_confinement(tmp_p
         load_baseline_module(tmp_path, "../pool")
     with pytest.raises(FileNotFoundError):
         load_baseline_module(tmp_path, "search_store")
+    (tmp_path / "search_store.py").write_text("raise RuntimeError('boom')\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="boom"):
+        load_baseline_module(tmp_path, "search_store")
+    assert "sql_attribution_baseline_search_store" not in sys.modules
 
 
 @pytest.mark.anyio

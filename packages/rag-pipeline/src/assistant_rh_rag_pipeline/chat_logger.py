@@ -809,7 +809,7 @@ def build_non_rag_row(
         "v3_intent_llm_response": (qr.intent_raw_response or "")[:5000],
         "v3_intent_name": _intent_val,
         "v3_acronyms_expanded": ",".join(qr.expanded_acronyms or []),
-        "v3_query_processing_ms": int(getattr(pipeline, "_timing", {}).get("query_processing_ms", 0)),
+        "v3_query_processing_ms": int((getattr(pipeline, "timing", None) or {}).get("query_processing_ms", 0)),
     }
 
 
