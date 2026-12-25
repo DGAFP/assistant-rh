@@ -295,3 +295,41 @@ async def test_run_author_comes_from_the_verified_principal():
     assert runtime.runs.rows[run.turn_id].author_user_id == context.user_id
     group_run, _ = await runtime.service.complete(ChatInput("assistant-rh", "Question RH"), await auth())
     assert group_run.author_user_id is None
+
+
+@pytest.mark.parametrize("prefix", ["INTENT", "SELECT"])
+async def test_first_text_budget_cancels_stalled_analysis(monkeypatch, prefix):
+    monkeypatch.setattr("assistant_rh_api.core.chat.FIRST_TEXT_SECONDS", 0.1)
+    runtime = Runtime()
+    original = runtime.llm.complete
+    stopped = []
+
+    async def delayed(request):
+        if request.messages[0].content.startswith(prefix):
+            try:
+                await asyncio.sleep(5)
+            finally:
+                stopped.append(prefix)
+        return await original(request)
+
+    runtime.llm.complete = delayed
+    async with asyncio.timeout(2):
+        with pytest.raises(ApplicationError):
+            await runtime.service.complete(ChatInput("assistant-rh", "Question RH"), await auth(), stream=True)
+    (run,) = runtime.runs.rows.values()
+    assert stopped == [prefix]
+    assert run.status == "failed" and not run.sources and not run.answer
+    assert run.diagnostics["first_text_timeout_seconds"] == 0.1
+
+
+async def test_first_text_disarms_budget_for_remaining_stream(monkeypatch):
+    monkeypatch.setattr("assistant_rh_api.core.chat.FIRST_TEXT_SECONDS", 0.1)
+    runtime = Runtime()
+
+    class SlowSink:
+        async def publish(self, event):
+            if event.text:
+                await asyncio.sleep(0.06)
+
+    run, _ = await runtime.service.complete(ChatInput("assistant-rh", "Question RH"), await auth(), stream=True, sink=SlowSink())
+    assert run.status == "completed" and run.answer.startswith("Réponse")
