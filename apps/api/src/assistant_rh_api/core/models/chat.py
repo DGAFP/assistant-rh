@@ -13,7 +13,7 @@ from assistant_rh_api.core.models.context import ContextItem
 from assistant_rh_api.core.models.conversations import RunMetrics, TraceEvent
 from assistant_rh_api.core.models.inference import Message, TokenUsage
 from assistant_rh_api.core.models.tracing import StageTraceExport
-from assistant_rh_api.core.observability import Observation, observe
+from assistant_rh_api.core.observability import Observation, capture_chat_attempts, observe
 from assistant_rh_api.core.ports.system import ClockPort
 from assistant_rh_api.core.trace_values import attempt_trace, trace_payload
 
@@ -126,21 +126,42 @@ class RunContext:
     ) -> T:
         self.cancellation.checkpoint()
         start = self.clock.monotonic()
+        attempts = []
         try:
             await self.publish(name, "started", attempt)
-            result = await operation()
+            with capture_chat_attempts() as attempts:
+                result = await operation()
             self.cancellation.checkpoint()
             output = trace_payload(project(result))
         except (Exception, asyncio.CancelledError) as exc:
             elapsed_ms = max(0, int((self.clock.monotonic() - start) * 1000))
             status = "cancelled" if isinstance(exc, asyncio.CancelledError) else "failed"
+            metrics = None
+            if isinstance(exc, InferenceFailure):
+                metrics = trace_payload({"inference_attempts": attempt_trace(exc.attempts)})
+            elif isinstance(exc, asyncio.CancelledError) and attempts:
+                expired = self.first_text_deadline is not None and self.first_text_deadline.expired()
+                metrics = trace_payload(
+                    {
+                        "interruption": "first_text_timeout" if expired else "cancelled",
+                        "inference_attempts": tuple(
+                            {
+                                "provider": item.provider,
+                                "model": item.model,
+                                "error": item.outcome,
+                                "fallback": i > 0 and item.provider != attempts[i - 1].provider,
+                            }
+                            for i, item in enumerate(attempts)
+                        ),
+                    }
+                )
             self.events.append(
                 TraceEvent(
                     stage=name,
                     duration_ms=elapsed_ms,
                     status=status,
                     attempt_name=attempt,
-                    metrics=trace_payload({"inference_attempts": attempt_trace(exc.attempts)}) if isinstance(exc, InferenceFailure) else None,
+                    metrics=metrics,
                     error_type="cancelled" if status == "cancelled" else "stage_failed",
                 )
             )

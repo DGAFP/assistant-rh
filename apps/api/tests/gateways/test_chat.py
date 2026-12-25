@@ -556,3 +556,73 @@ async def test_time_to_first_text_with_slow_analysis(slow_stage):
     assert run.status == "completed" and run.sources
     assert 0 <= run.metrics.first_token_ms < 2000
     assert [stage for stage, host in calls if host == "scaleway.test"] == ([slow_stage] if slow_stage else [])
+
+
+async def test_stalled_body_and_close_only_use_one_short_cleanup_before_fallback():
+    class Stuck(WireStream):
+        closes = 0
+
+        async def aclose(self):
+            self.closes += 1
+            await asyncio.Event().wait()
+
+    stuck = Stuck(wait_after=True)
+
+    def handle(request):
+        if request.url.host == "albert.test":
+            return httpx.Response(200, stream=stuck)
+        return httpx.Response(200, json=reply())
+
+    policy = RequestPolicy(timeout=0.3, total_timeout=0.3, max_attempts=1)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        async with asyncio.timeout(0.55):
+            result = await ChatGateway(client, ALBERT, SCALEWAY, policy=policy).complete(REQUEST)
+    assert result.provider == "scaleway" and stuck.closes == 1
+    assert result.attempts[0].error == "timeout"
+
+
+async def test_first_text_expiry_keeps_provider_diagnostics_without_prompt(monkeypatch):
+    from assistant_rh_api.core.errors import ApplicationError
+    from assistant_rh_api.core.models.chat import ChatInput
+
+    from apps.api.tests.auth_fakes import service
+    from apps.api.tests.chat_fakes import Runtime
+
+    runtime = Runtime()
+    monkeypatch.setattr("assistant_rh_api.core.chat.FIRST_TEXT_SECONDS", 0.15)
+
+    def handle(request):
+        if request.url.host == "albert.test":
+            return httpx.Response(503)
+        return httpx.Response(200, stream=WireStream(wait_after=True))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        runtime.llm.complete = ChatGateway(client, ALBERT, SCALEWAY, policy=replace(POLICY, total_timeout=3)).complete
+        auth = (await service().login("beta", "password", "local")).context
+        with pytest.raises(ApplicationError):
+            await runtime.service.complete(ChatInput("assistant-rh", "PRIVATE-QUESTION"), auth, stream=True)
+    (run,) = runtime.runs.rows.values()
+    assert run.status == "failed" and not run.sources
+    metrics = run.events[-1].metrics
+    assert metrics["interruption"] == "first_text_timeout"
+    assert "PRIVATE-QUESTION" not in repr(metrics)
+    first, second = metrics["inference_attempts"]
+    assert first["provider"] == "albert" and first["error"] == "unavailable"
+    assert second["provider"] == "scaleway" and second["model"] == SCALEWAY.model
+    assert second["fallback"] and second["error"] == "cancelled"
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_analysis_fallback_requires_explicit_opt_in(enabled):
+    from assistant_rh_api.bootstrap import create_chat_service
+    from assistant_rh_api.core.models.rag_configuration import RAGConfig
+
+    env = {"ALBERT_API_KEY": "synthetic", "SCALEWAY_API_KEY": "synthetic"}
+    if enabled:
+        env["API_ALLOW_SCALEWAY_ANALYSIS"] = "true"
+    async with httpx.AsyncClient() as client:
+        service = create_chat_service(None, None, client, env)
+        pipeline = service._pipeline_factory(RAGConfig())
+        for step in (pipeline._query, pipeline._selector):
+            assert [e.provider for e in step._llm._endpoints] == (["albert", "scaleway"] if enabled else ["albert"])
+            assert step._llm._http.policy == RequestPolicy(timeout=4, total_timeout=4, max_attempts=1)

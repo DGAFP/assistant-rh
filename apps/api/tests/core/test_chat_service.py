@@ -333,3 +333,23 @@ async def test_first_text_disarms_budget_for_remaining_stream(monkeypatch):
 
     run, _ = await runtime.service.complete(ChatInput("assistant-rh", "Question RH"), await auth(), stream=True, sink=SlowSink())
     assert run.status == "completed" and run.answer.startswith("Réponse")
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("failure", ["timeout", "malformed"])
+async def test_retry_cannot_restore_rejected_sources_without_valid_selection(stream, failure):
+    runtime = Runtime()
+    runtime.llm.selector_responses = ['{"selected_ids":[]}', "invalid"]
+    original = runtime.llm.complete
+
+    async def infer(request):
+        if request.messages[0].content.startswith("SELECT") and len(runtime.llm.selector_responses) == 1 and failure == "timeout":
+            raise InferenceFailure((Attempt("albert", "model-a", "timeout"), Attempt("scaleway", "model-b", "timeout")))
+        return await original(request)
+
+    runtime.llm.complete = infer
+    run, _ = await runtime.service.complete(ChatInput("assistant-rh", "Question"), await auth(), stream=stream)
+    assert run.diagnostics["selector_retry_triggered"] and not run.diagnostics["selector_retry_succeeded"]
+    assert run.diagnostics["selector_all_rejected"] and not run.sources
+    assert "pas trouvé" in run.answer
+    assert not any(r.messages[0].content.startswith("GENERATE") for r in runtime.llm.calls)
