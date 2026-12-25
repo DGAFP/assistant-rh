@@ -336,10 +336,22 @@ async def test_first_text_disarms_budget_for_remaining_stream(monkeypatch):
 
 
 @pytest.mark.parametrize("stream", [False, True])
-@pytest.mark.parametrize("failure", ["timeout", "malformed"])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "timeout",
+        "invalid",
+        '{"selected_ids":[false]}',
+        '{"selected_ids":"10"}',
+        '{"selected_ids":[0,true]}',
+        '{"selected_ids":[0,999]}',
+        '{"selected_ids":[],"selected_indices":[0]}',
+        '{"selected_ids":["0"]}',
+    ],
+)
 async def test_retry_cannot_restore_rejected_sources_without_valid_selection(stream, failure):
     runtime = Runtime()
-    runtime.llm.selector_responses = ['{"selected_ids":[]}', "invalid"]
+    runtime.llm.selector_responses = ['{"selected_ids":[]}', failure]
     original = runtime.llm.complete
 
     async def infer(request):

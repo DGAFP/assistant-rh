@@ -626,3 +626,42 @@ async def test_analysis_fallback_requires_explicit_opt_in(enabled):
         for step in (pipeline._query, pipeline._selector):
             assert [e.provider for e in step._llm._endpoints] == (["albert", "scaleway"] if enabled else ["albert"])
             assert step._llm._http.policy == RequestPolicy(timeout=4, total_timeout=4, max_attempts=1)
+
+
+async def test_stalled_read_finalizer_cannot_delay_fallback_after_close_timeout():
+    from assistant_rh_api.gateways.http import _pending_cleanup
+
+    release = asyncio.Event()
+    finished = asyncio.Event()
+
+    class Stuck(WireStream):
+        async def __aiter__(self):
+            try:
+                async for part in super().__aiter__():
+                    yield part
+            finally:
+                await asyncio.wait_for(release.wait(), timeout=2)
+                finished.set()
+
+        async def aclose(self):
+            await asyncio.Event().wait()
+
+    body = Stuck(wait_after=True)
+
+    def handle(request):
+        if request.url.host == "albert.test":
+            return httpx.Response(200, stream=body)
+        return httpx.Response(200, json=reply())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        try:
+            async with asyncio.timeout(1):
+                result = await ChatGateway(client, ALBERT, SCALEWAY, policy=replace(POLICY, total_timeout=0.1)).complete(REQUEST)
+            assert result.provider == "scaleway" and body.waiting.is_set()
+            assert _pending_cleanup and not finished.is_set()
+        finally:
+            release.set()
+        async with asyncio.timeout(1):
+            await finished.wait()
+            while _pending_cleanup:
+                await asyncio.sleep(0)
