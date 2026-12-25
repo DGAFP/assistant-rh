@@ -199,6 +199,11 @@ class Pipeline:
         return self._context_builder
 
     @property
+    def timing(self) -> Dict[str, float]:
+        """Public read-only accessor for the latest run timing snapshot."""
+        return self._timing
+
+    @property
     def last_full_prompt(self) -> str:
         """The user prompt sent to the generator in the last run."""
         return self._generator.last_full_prompt

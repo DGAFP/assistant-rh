@@ -97,11 +97,11 @@ extend-exclude = ["apps/streamlit-ui/archive"]
 select = ["E", "F", "I"]
 
 [tool.ruff.lint.per-file-ignores]
-# Streamlit pages: E402 (imports not at top), E501 (long CSS/HTML), E722 (bare except), F841 (unused vars)
+# Streamlit pages: E402 (imports not at top), E501 (long CSS/HTML), F841 (unused vars)
 "apps/streamlit-ui/pages/01_Chatbot.py" = ["E402", "E501", "F841"]
 "apps/streamlit-ui/pages/02_Chat_Logs.py" = ["E501"]
-"apps/streamlit-ui/pages/03_Feedback_Dashboard.py" = ["E501", "E722"]
-"apps/streamlit-ui/pages/04_Admin_Config.py" = ["E402", "E501", "E722"]
+"apps/streamlit-ui/pages/03_Feedback_Dashboard.py" = ["E501"]
+"apps/streamlit-ui/pages/04_Admin_Config.py" = ["E402", "E501"]
 "apps/streamlit-ui/pages/05_DB_Explorer.py" = ["E501"]
 "apps/streamlit-ui/pages/08_Chunking_Evaluation.py" = ["E501", "E741"]
 "apps/streamlit-ui/pages/09_Pipeline_Evaluation.py" = ["E501", "F841"]

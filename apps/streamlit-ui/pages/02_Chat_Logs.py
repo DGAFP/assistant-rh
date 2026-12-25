@@ -31,10 +31,10 @@ FEEDS_CSV = BASE / "chat_feedbacks" / "chat_feedbacks.csv"
 
 def _read_csv(path: Path) -> pd.DataFrame:
     """Helper to read CSV safely."""
-    if not path.exists():
-        return pd.DataFrame()
     try:
         return pd.read_csv(path)
+    except FileNotFoundError:
+        return pd.DataFrame()
     except Exception as e:
         st.error(f"Erreur lecture {path.name}: {e}")
         return pd.DataFrame()

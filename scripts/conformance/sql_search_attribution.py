@@ -218,7 +218,11 @@ def load_baseline_module(baseline_dir: str | Path, name: str):
         raise ImportError(f"Cannot load baseline module from {module_path}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(module_name, None)
+        raise
     return module
 
 
