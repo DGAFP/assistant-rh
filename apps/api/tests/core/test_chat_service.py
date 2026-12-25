@@ -347,6 +347,9 @@ async def test_first_text_disarms_budget_for_remaining_stream(monkeypatch):
         '{"selected_ids":[0,999]}',
         '{"selected_ids":[],"selected_indices":[0]}',
         '{"selected_ids":["0"]}',
+        '{"selected_ids":[],"selected_ids":[0]}',
+        '```json\n{"selected_ids":[0]}\n```\n```json\n{"selected_ids":[]}\n```',
+        '{"selected_ids":[0]} {"selected_ids":[]}',
     ],
 )
 async def test_retry_cannot_restore_rejected_sources_without_valid_selection(stream, failure):
@@ -365,3 +368,10 @@ async def test_retry_cannot_restore_rejected_sources_without_valid_selection(str
     assert run.diagnostics["selector_all_rejected"] and not run.sources
     assert "pas trouvé" in run.answer
     assert not any(r.messages[0].content.startswith("GENERATE") for r in runtime.llm.calls)
+
+
+async def test_single_fenced_selection_can_replace_rejection():
+    runtime = Runtime()
+    runtime.llm.selector_responses = ['{"selected_ids":[]}', '```json\n{"selected_ids":[0]}\n```']
+    run, _ = await runtime.service.complete(ChatInput("assistant-rh", "Question"), await auth())
+    assert run.sources and run.diagnostics["selector_retry_succeeded"]

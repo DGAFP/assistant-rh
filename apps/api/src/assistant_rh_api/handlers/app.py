@@ -37,6 +37,7 @@ from assistant_rh_api.db.settings_stores import ConfigStore
 from assistant_rh_api.gateways.auth import LegacyPasswords, SessionTokens, SystemClock
 from assistant_rh_api.gateways.delegation import SignedDelegations
 from assistant_rh_api.gateways.documents import DocumentStorageSettings, S3Documents
+from assistant_rh_api.gateways.http import drain_cleanup
 from assistant_rh_api.gateways.otlp import OtlpHttpTraceExporter, OtlpTraceSettings
 from assistant_rh_api.handlers.auth import create_auth_router
 from assistant_rh_api.handlers.auth_body import AuthBodyLimit
@@ -174,6 +175,7 @@ def create_app(
                 yield
             finally:
                 await asyncio.gather(application.state.stream_workers.aclose(), application.state.non_stream_requests.aclose())
+                await drain_cleanup()
                 if server is not None:
                     await asyncio.to_thread(server.shutdown)
                     server.server_close()

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -39,6 +40,7 @@ def decode_json(raw: bytes | str) -> Any:
         raise invalid() from None
 
 
+logger = logging.getLogger(__name__)
 _pending_cleanup: set[asyncio.Task[Any]] = set()
 
 
@@ -48,6 +50,20 @@ def _reap_cleanup(task: asyncio.Task[Any]) -> None:
         task.exception()
 
 
+async def drain_cleanup(timeout: float = 2.0) -> None:
+    """Drain this event loop's late transport tasks before the clients shut down."""
+    loop = asyncio.get_running_loop()
+    tasks = {task for task in _pending_cleanup if task.get_loop() is loop and not task.done()}
+    if not tasks:
+        return
+    _, pending = await asyncio.wait(tasks, timeout=timeout)
+    if pending:
+        logger.warning("HTTP cleanup still pending at shutdown: %d", len(pending))
+        for task in pending:
+            task.cancel()
+        await asyncio.wait(pending, timeout=0.2)
+
+
 async def _join_until(task: asyncio.Task[Any], deadline: float) -> None:
     # asyncio.wait does not wait for a cancelled task's own finally blocks.
     if not task.done():
@@ -55,16 +71,18 @@ async def _join_until(task: asyncio.Task[Any], deadline: float) -> None:
     if not task.done():
         _pending_cleanup.add(task)
         task.add_done_callback(_reap_cleanup)
+        logger.warning("HTTP cleanup exceeded foreground deadline (pending=%d)", len(_pending_cleanup))
         raise TimeoutError
 
 
 class CancellationSafeStream(httpx.AsyncByteStream):
     """Own reads and bounded cleanup, including HTTPX's automatic EOF close."""
 
-    def __init__(self, stream: httpx.AsyncByteStream, timeout: float, *, deadline: float | None = None) -> None:
+    def __init__(self, stream: httpx.AsyncByteStream, timeout: float, *, deadline: float | None = None, pooled: bool = False) -> None:
         self._stream = stream
         self._timeout = timeout
         self._deadline = deadline
+        self._pooled = pooled
         self._closing: asyncio.Task[None] | None = None
         self._reading: asyncio.Task[bytes] | None = None
 
@@ -97,7 +115,10 @@ class CancellationSafeStream(httpx.AsyncByteStream):
             try:
                 await _join_until(close, deadline)
             except TimeoutError:
-                close.cancel()
+                # HTTPcore marks the stream closed before releasing the pool slot.
+                # A cancelled close cannot be retried. Let the tracked task finish.
+                if not self._pooled:
+                    close.cancel()
                 raise
             close.result()
         finally:
@@ -173,7 +194,9 @@ class InferenceHTTP:
             assert isinstance(response.stream, httpx.AsyncByteStream)
             # Leave a small grace for pool cleanup even at EOF on the deadline.
             # Never spend a second full provider timeout on a stalled close.
-            response.stream = CancellationSafeStream(response.stream, self.policy.timeout, deadline=deadline)
+            response.stream = CancellationSafeStream(
+                response.stream, self.policy.timeout, deadline=deadline, pooled="network_stream" in response.extensions
+            )
             status = response.status_code
             if status == 429:
                 raise WireFailure("rate_limited", status)

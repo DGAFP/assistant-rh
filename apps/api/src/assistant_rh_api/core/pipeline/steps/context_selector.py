@@ -30,8 +30,22 @@ class _ParseResult:
     is_explicit_empty: bool = False
 
 
-def _extract_json(raw: str) -> Any:
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def _extract_json(raw: str, *, strict: bool = False) -> Any:
     text = raw.strip()
+    if strict:
+        # Accept exactly one object, optionally inside one complete Markdown fence.
+        if text.startswith("```") and text.endswith("```"):
+            text = text[3:-3].removeprefix("json").strip()
+        return json.loads(text, object_pairs_hook=_unique_object)
     match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
     if match:
         text = match.group(1)
@@ -49,7 +63,7 @@ def _extract_json(raw: str) -> Any:
 
 def _parse_response(raw: str, n_items: int, *, strict: bool = False) -> _ParseResult:
     try:
-        data = _extract_json(raw)
+        data = _extract_json(raw, strict=strict)
         if strict:
             # Legacy coercion must never overturn an earlier explicit rejection.
             if not isinstance(data, dict):
