@@ -717,15 +717,15 @@ else:
     def format_dist(val):
         if pd.isna(val) or val is None:
             return "—"
+        import json
+
         try:
             if isinstance(val, str):
-                import json
-
                 val = json.loads(val)
             if isinstance(val, dict):
                 return ", ".join([f"{k}: {v}" for k, v in val.items()])
             return str(val)
-        except:
+        except (json.JSONDecodeError, TypeError, ValueError):
             return str(val)[:50] if val else "—"
 
     if "dist_after_rerank" in display_df.columns:

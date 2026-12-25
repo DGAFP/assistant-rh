@@ -446,8 +446,9 @@ def build_log_row(
 
     # Legal refs
     refs_in_context = _count_refs_in_context(context_items)
-    refs_injected = len(getattr(pipeline._context_builder, "last_resolved_refs", {}) or {})
-    resolved_refs = getattr(pipeline._context_builder, "last_resolved_refs", {}) or {}
+    context_builder = getattr(pipeline, "context_builder", None)
+    resolved_refs = getattr(context_builder, "last_resolved_refs", {}) or {}
+    refs_injected = len(resolved_refs)
 
     # Query processing results. `needs_legal_search` is the merged decision
     # (LLM ∪ heuristic). `needs_legal_search_llm` is the original LLM signal

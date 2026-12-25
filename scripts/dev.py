@@ -67,21 +67,24 @@ PROVIDER_KEYS = ("ALBERT_API_KEY", "ALBERT_BASE_URL", "ALBERT_EMBED_MODEL", "ALB
 def read_env(path):
     """Read simple dotenv values without executing shell code or expanding variables."""
     values = {}
-    if path.exists():
-        for line in path.read_text().splitlines():
-            line = line.strip().removeprefix("export ")
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            value = value.strip()
-            if value.startswith(("'", '"')):
-                parts = shlex.split(value, comments=True)
-                if len(parts) != 1:
-                    raise ValueError(f"Valeur .env invalide pour {key}")
-                value = parts[0]
-            else:
-                value = value.split(" #", 1)[0].rstrip()
-            values[key.strip()] = value
+    try:
+        raw_lines = path.read_text().splitlines()
+    except FileNotFoundError:
+        return values
+    for line in raw_lines:
+        line = line.strip().removeprefix("export ")
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip()
+        if value.startswith(("'", '"')):
+            parts = shlex.split(value, comments=True)
+            if len(parts) != 1:
+                raise ValueError(f"Valeur .env invalide pour {key}")
+            value = parts[0]
+        else:
+            value = value.split(" #", 1)[0].rstrip()
+        values[key.strip()] = value
     return values
 
 

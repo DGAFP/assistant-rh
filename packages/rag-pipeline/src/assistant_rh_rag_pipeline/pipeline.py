@@ -184,6 +184,21 @@ class Pipeline:
         self._timing: Dict[str, float] = {}
 
     @property
+    def retriever(self) -> Retriever:
+        """Public read-only accessor for the retrieval component."""
+        return self._retriever
+
+    @property
+    def aggregator(self) -> SectionAggregator:
+        """Public read-only accessor for the section aggregator component."""
+        return self._aggregator
+
+    @property
+    def context_builder(self) -> ContextBuilder:
+        """Public read-only accessor for the context builder component."""
+        return self._context_builder
+
+    @property
     def last_full_prompt(self) -> str:
         """The user prompt sent to the generator in the last run."""
         return self._generator.last_full_prompt

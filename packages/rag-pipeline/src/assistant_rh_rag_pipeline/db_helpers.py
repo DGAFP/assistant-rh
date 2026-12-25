@@ -186,11 +186,11 @@ def get_prompt_content(name: str, *, render_today: bool = True) -> Optional[str]
             conn.close()
 
     local = _PROMPTS_DIR / name
-    if local.exists():
+    try:
         content = local.read_text(encoding="utf-8")
-        return content.replace("{today}", datetime.now().strftime("%Y-%m-%d")) if render_today else content
-
-    return None
+    except FileNotFoundError:
+        return None
+    return content.replace("{today}", datetime.now().strftime("%Y-%m-%d")) if render_today else content
 
 
 def load_prompt(primary_name: str, fallback_name: str, *, default: Optional[str] = None) -> Optional[str]:
