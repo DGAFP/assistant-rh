@@ -179,7 +179,7 @@ async def run_candidate(case, stores, *, complete=None):
         "AcronymStore": lambda *args: stores["acronyms"],
         "PackagedPromptStore": lambda: stores["packaged"],
         "EmbeddingGateway": lambda *args, **kwargs: Inference(inference),
-        "ChatGateway": lambda client, primary, fallback=None: Inference(inference, primary.provider, primary.model),
+        "ChatGateway": lambda client, primary, fallback=None, **_kwargs: Inference(inference, primary.provider, primary.model),
         "RerankerGateway": lambda *args: Inference(inference),
         "ChatRunStore": lambda *args, **kwargs: Runs(),
         "SystemClock": lambda: clock,
