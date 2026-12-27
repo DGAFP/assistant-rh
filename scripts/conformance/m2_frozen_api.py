@@ -111,7 +111,11 @@ async def capture_case(row, database, client, environment, today):
             patches.enter_context(patch.object(bootstrap, name, record_store))
         patches.enter_context(
             patch.object(
-                bootstrap, "ChatGateway", lambda c, primary, fallback=None: ChatRecorder(real_chat(c, primary, fallback), primary, inference)
+                bootstrap,
+                "ChatGateway",
+                lambda c, primary, fallback=None, **kwargs: ChatRecorder(
+                    real_chat(c, primary, fallback, **kwargs), primary, inference
+                ),
             )
         )
         patches.enter_context(patch.object(bootstrap, "RerankerGateway", lambda *args: RerankRecorder(real_reranker(*args), inference)))
