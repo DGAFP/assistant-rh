@@ -161,3 +161,54 @@ async def test_cancelled_stuck_cleanup_finishes_within_its_budget():
             with pytest.raises(asyncio.CancelledError):
                 await task
         assert body.finished.is_set()
+
+
+async def test_slow_network_closes_eventually_release_all_pool_slots(monkeypatch):
+    from assistant_rh_api.gateways.http import drain_cleanup
+
+    networks = []
+
+    class Backend:
+        async def connect_tcp(self, *args, **kwargs):
+            network = ClosingNetwork(False)
+            networks.append(network)
+            return network
+
+    transport = httpx.AsyncHTTPTransport()
+    transport._pool = httpcore.AsyncConnectionPool(network_backend=Backend())
+    monkeypatch.setattr(transport, "handle_async_request", ORIGINAL_HANDLE.__get__(transport, httpx.AsyncHTTPTransport))
+    async with httpx.AsyncClient(transport=transport) as client:
+        gateway = ChatGateway(client, ALBERT, policy=replace(POLICY, timeout=0.1, total_timeout=1))
+        try:
+            async with asyncio.timeout(2):
+                for _ in range(3):
+                    with pytest.raises(InferenceFailure):
+                        await gateway.complete(REQUEST)
+            assert len(networks) == 3 and all(n.closing.is_set() for n in networks)
+        finally:
+            for network in networks:
+                network.release.set()
+            await drain_cleanup()
+        assert all(n.closed for n in networks)
+        assert not transport._pool._requests
+
+
+async def test_shutdown_stops_persistent_network_cleanup():
+    from assistant_rh_api.gateways.http import CancellationSafeStream, drain_cleanup
+
+    stopped = asyncio.Event()
+
+    class Stuck(WireStream):
+        async def aclose(self):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+    stream = CancellationSafeStream(Stuck(), 0.05, pooled=True)
+    with pytest.raises(TimeoutError):
+        await stream.aclose()
+    assert not stopped.is_set()
+    async with asyncio.timeout(1):
+        await drain_cleanup(timeout=0.05)
+    assert stopped.is_set()

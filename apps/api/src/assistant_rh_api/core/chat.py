@@ -26,6 +26,7 @@ from assistant_rh_api.core.sources import final_sources, with_sources
 from assistant_rh_api.core.trace_values import attempt_trace, trace_payload
 
 logger = logging.getLogger(__name__)
+FIRST_TEXT_SECONDS = 25.0
 
 
 class FinalizationTimeout(Exception):
@@ -152,11 +153,18 @@ class ChatService:
             )
 
         try:
-            configuration = await context.stage("configuration", self._configurations.load, project=configuration_trace)
-            context.diagnostics["configuration_revision"] = configuration.config.revision
-            context.diagnostics["configuration_fallback"] = configuration.fallback
-            pipeline = self._pipeline_factory(configuration.config.value)
-            result = await pipeline.run(request, model.ministry, context, stream=stream)
+            async with asyncio.timeout(FIRST_TEXT_SECONDS if stream else None) as budget:
+                context.first_text_deadline = budget
+                try:
+                    configuration = await context.stage("configuration", self._configurations.load, project=configuration_trace)
+                    context.diagnostics["configuration_revision"] = configuration.config.revision
+                    context.diagnostics["configuration_fallback"] = configuration.fallback
+                    pipeline = self._pipeline_factory(configuration.config.value)
+                    result = await pipeline.run(request, model.ministry, context, stream=stream)
+                finally:
+                    context.first_text_deadline = None
+                    if budget.expired():
+                        context.diagnostics["first_text_timeout_seconds"] = FIRST_TEXT_SECONDS
             sources = final_sources(result.items, answer=result.answer)
             run = record("completed", with_sources(result.answer, sources), sources)
             context.cancellation.checkpoint()

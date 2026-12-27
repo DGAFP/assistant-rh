@@ -1,8 +1,8 @@
 """Stateless C5 selection through injected prompt and LLM ports.
 
-Bind llm to config.provider/config.model without provider fallback, matching the
-historical selector. Expected inference outages keep all candidates; programmer
-errors, cancellation and rejected/partial calls propagate instead of hiding bugs.
+The injected gateway owns provider fallback. The initial selection retains
+legacy parsing. After an explicit rejection, the pipeline requires strict
+indices and discards degraded results instead of restoring all candidates.
 """
 
 import json
@@ -30,8 +30,22 @@ class _ParseResult:
     is_explicit_empty: bool = False
 
 
-def _extract_json(raw: str) -> Any:
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def _extract_json(raw: str, *, strict: bool = False) -> Any:
     text = raw.strip()
+    if strict:
+        # Accept exactly one object, optionally inside one complete Markdown fence.
+        if text.startswith("```") and text.endswith("```"):
+            text = text[3:-3].removeprefix("json").strip()
+        return json.loads(text, object_pairs_hook=_unique_object)
     match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
     if match:
         text = match.group(1)
@@ -47,9 +61,20 @@ def _extract_json(raw: str) -> Any:
     return json.loads(text.strip())
 
 
-def _parse_response(raw: str, n_items: int) -> _ParseResult:
+def _parse_response(raw: str, n_items: int, *, strict: bool = False) -> _ParseResult:
     try:
-        data = _extract_json(raw)
+        data = _extract_json(raw, strict=strict)
+        if strict:
+            # Legacy coercion must never overturn an earlier explicit rejection.
+            if not isinstance(data, dict):
+                return _ParseResult()
+            fields = [data[key] for key in ("selected_ids", "selected_indices", "selected_ordered") if key in data]
+            if len(fields) != 1 or not isinstance(fields[0], list):
+                return _ParseResult()
+            ids = fields[0]
+            if not all(type(i) is int and 0 <= i < n_items for i in ids):
+                return _ParseResult()
+            return _ParseResult(tuple(ids), is_explicit_empty=not ids)
         raw_ids = data.get("selected_ids") or data.get("selected_indices") or data.get("selected_ordered")
         if raw_ids is None or (isinstance(raw_ids, list) and len(raw_ids) == 0):
             return _ParseResult(is_explicit_empty=True)
@@ -123,7 +148,9 @@ class ContextSelector:
         self._preserve_legifrance_top_k = preserve_legifrance_top_k
         self._preserve_legifrance_min_score = preserve_legifrance_min_score
 
-    async def select(self, query: str, sections: Sequence[AggregatedSection], ministry: str | None = None, *, today: str) -> SelectionResult:
+    async def select(
+        self, query: str, sections: Sequence[AggregatedSection], ministry: str | None = None, *, today: str, strict: bool = False
+    ) -> SelectionResult:
         candidates = tuple(sections)
         if not self._config.enabled or not candidates:
             return SelectionResult(candidates, SelectionDiagnostics("disabled" if not self._config.enabled else "empty"))
@@ -139,7 +166,7 @@ class ContextSelector:
         raw = completion.text
         diagnostics = replace(diagnostics, completion=completion, raw_response=raw)
         try:
-            parsed = _parse_response(raw, len(candidates))
+            parsed = _parse_response(raw, len(candidates), strict=strict)
             reason = _parse_reason(raw)
             diagnostics = replace(diagnostics, reason=reason)
             # The legacy rejection path slices the reason for logging; retain
@@ -172,9 +199,7 @@ class ContextSelector:
             self._preserve_ministry_section
             and ministry
             and served
-            and not any(
-                matches_ministry(candidates[i].publisher, ministry, tuple(c.table_source for c in candidates[i].chunks)) for i in served
-            )
+            and not any(matches_ministry(candidates[i].publisher, ministry, tuple(c.table_source for c in candidates[i].chunks)) for i in served)
         ):
             top_window = min(len(candidates), max(self._preserve_ministry_top_k, 0))
             for i in range(top_window):

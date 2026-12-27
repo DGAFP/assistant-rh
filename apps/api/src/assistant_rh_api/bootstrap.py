@@ -28,7 +28,7 @@ from assistant_rh_api.gateways.embeddings import EmbeddingCircuit, EmbeddingGate
 from assistant_rh_api.gateways.ids import RunIds
 from assistant_rh_api.gateways.packaged_prompts import PackagedPromptStore
 from assistant_rh_api.gateways.rerank import RerankerGateway
-from assistant_rh_api.gateways.settings import Endpoint
+from assistant_rh_api.gateways.settings import Endpoint, RequestPolicy
 
 
 def create_chat_service(
@@ -79,8 +79,13 @@ def create_chat_service(
         }
         if scaleway_embed is not None:
             embeddings["bge_scaleway"] = EmbeddingGateway(client, scaleway_embed)
-        intent_llm = ChatGateway(client, endpoint("albert", config.query_processor.intent_model))
-        selector_llm = ChatGateway(client, endpoint(config.selector.provider.value, config.selector.model))
+        # One bounded attempt per provider, leaving room for retrieval and generation.
+        analysis_policy = RequestPolicy(timeout=4, total_timeout=4, max_attempts=1)
+        allow_analysis = environment.get("API_ALLOW_SCALEWAY_ANALYSIS", "").strip().lower() in {"1", "true", "yes"}
+        backup = endpoint("scaleway", "gpt-oss-120b") if allow_analysis and scaleway_embed is not None else None
+        intent_llm = ChatGateway(client, endpoint("albert", config.query_processor.intent_model), backup, policy=analysis_policy)
+        selector_primary = endpoint(config.selector.provider.value, config.selector.model)
+        selector_llm = ChatGateway(client, selector_primary, backup if selector_primary.provider == "albert" else None, policy=analysis_policy)
         fallback = (
             endpoint(config.generation.fallback_provider.value, config.generation.fallback_model) if environment.get("SCALEWAY_API_KEY") else None
         )

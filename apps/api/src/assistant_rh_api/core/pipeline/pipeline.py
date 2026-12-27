@@ -158,12 +158,15 @@ class Pipeline:
         )
         selected = await context.stage(
             "context-selector",
-            lambda: self._selector.select(query, aggregated.sections, ministry, today=context.today),
+            lambda: self._selector.select(query, aggregated.sections, ministry, today=context.today, strict=attempt == "selector_retry"),
             project=selection_trace,
             measure=selection_metrics,
             export=lambda result: selection_export(result, candidates=aggregated.sections),
             attempt=attempt,
         )
+        # Only a valid new selection can overturn an explicit rejection.
+        if attempt == "selector_retry" and selected.diagnostics.status != "selected":
+            return ContextBuildResult(items=(), resolved_refs={}, diagnostics=ContextBuildDiagnostics()), True
         if selected.all_rejected and not selected.sections:
             return ContextBuildResult(items=(), resolved_refs={}, diagnostics=ContextBuildDiagnostics()), True
         built = await context.stage(
