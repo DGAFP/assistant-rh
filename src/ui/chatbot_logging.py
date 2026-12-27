@@ -8,6 +8,7 @@ import csv
 import datetime as dt
 import json
 import logging
+import threading
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -155,30 +156,40 @@ REVIEWS_FIELDS = ["turn_id", "reviewed", "question", "answer", "notes", "ts"]
 # DATABASE ENGINE (CACHED)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-_engine_cache = None
+class _EngineCache:
+    """Thread-safe holder for the cached SQLAlchemy engine."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._engine: Any = None
+
+    def get(self):
+        if self._engine is not None:
+            return self._engine
+        with self._lock:
+            if self._engine is not None:
+                return self._engine
+            try:
+                engine = create_engine_from_env()
+                if engine is None:
+                    return None
+                with engine.connect() as conn:
+                    conn.execute(text("SELECT 1"))
+                self._engine = engine
+                return engine
+            except Exception as e:
+                if "timed out" in str(e).lower() or "connection" in str(e).lower():
+                    return None
+                st.warning(f"PostgreSQL non disponible (fallback CSV): {e}")
+                return None
+
+
+_ENGINE_CACHE = _EngineCache()
 
 
 def get_engine():
     """Get SQLAlchemy engine with caching."""
-    global _engine_cache
-
-    if _engine_cache is not None:
-        return _engine_cache
-
-    try:
-        engine = create_engine_from_env()
-        if engine is None:
-            return None
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-        _engine_cache = engine
-        return engine
-    except Exception as e:
-        if "timed out" in str(e).lower() or "connection" in str(e).lower():
-            return None
-        else:
-            st.warning(f"PostgreSQL non disponible (fallback CSV): {e}")
-            return None
+    return _ENGINE_CACHE.get()
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -428,13 +439,15 @@ def upsert_reviews(turn_ids: list, reviewed: bool):
         existing_notes = {}
         existing_questions = {}
         existing_answers = {}
-        if REVIEWS_CSV.exists():
+        try:
             with REVIEWS_CSV.open("r", newline="", encoding="utf-8") as f:
                 for r in csv.DictReader(f):
                     existing[r["turn_id"]] = r["reviewed"] == "True"
                     existing_notes[r["turn_id"]] = r.get("notes", "")
                     existing_questions[r["turn_id"]] = r.get("question", "")
                     existing_answers[r["turn_id"]] = r.get("answer", "")
+        except FileNotFoundError:
+            pass
 
         for tid in turn_ids:
             existing[tid] = reviewed

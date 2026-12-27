@@ -138,11 +138,11 @@ class _MockPipeline:
     last_result: _MockResult
     last_full_prompt: str = "You are an HR assistant"
     last_system_prompt: str = "System prompt"
-    _context_builder = _MockContextBuilder()
+    context_builder = _MockContextBuilder()
 
     def __init__(self, result: _MockResult):
         self.last_result = result
-        self._timing = result.timing
+        self.timing = result.timing
 
 
 class _MockRuntimeConfig:
@@ -563,7 +563,7 @@ class TestBuildLogRow:
 class TestBuildNonRagRow:
     def _build_row(self, retrieval_scope=None):
         pipeline = _MockPipeline(_MockResult())
-        pipeline._timing = {"query_processing_ms": 120}
+        pipeline.timing = {"query_processing_ms": 120}
         qr = _MockQR(
             intent=_Intent("chit_chat"),
             intent_confidence=0.98,
@@ -584,6 +584,7 @@ class TestBuildNonRagRow:
 
     def test_backend_is_intent_gating(self):
         row = self._build_row()
+        assert row["v3_query_processing_ms"] == 120
         assert row["backend"] == "intent_gating"
 
     def test_should_proceed_false(self):

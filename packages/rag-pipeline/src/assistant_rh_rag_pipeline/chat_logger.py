@@ -446,8 +446,9 @@ def build_log_row(
 
     # Legal refs
     refs_in_context = _count_refs_in_context(context_items)
-    refs_injected = len(getattr(pipeline._context_builder, "last_resolved_refs", {}) or {})
-    resolved_refs = getattr(pipeline._context_builder, "last_resolved_refs", {}) or {}
+    context_builder = getattr(pipeline, "context_builder", None)
+    resolved_refs = getattr(context_builder, "last_resolved_refs", {}) or {}
+    refs_injected = len(resolved_refs)
 
     # Query processing results. `needs_legal_search` is the merged decision
     # (LLM ∪ heuristic). `needs_legal_search_llm` is the original LLM signal
@@ -808,7 +809,7 @@ def build_non_rag_row(
         "v3_intent_llm_response": (qr.intent_raw_response or "")[:5000],
         "v3_intent_name": _intent_val,
         "v3_acronyms_expanded": ",".join(qr.expanded_acronyms or []),
-        "v3_query_processing_ms": int(getattr(pipeline, "_timing", {}).get("query_processing_ms", 0)),
+        "v3_query_processing_ms": int((getattr(pipeline, "timing", None) or {}).get("query_processing_ms", 0)),
     }
 
 

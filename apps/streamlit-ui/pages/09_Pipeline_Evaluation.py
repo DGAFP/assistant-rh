@@ -718,7 +718,7 @@ def run_lightweight_pipeline(
     force_hybrid = {"dgafp"} if "dgafp" in scope.table_keys else set()
 
     t0 = time.time()
-    chunks = pipe._retriever.retrieve(
+    chunks = pipe.retriever.retrieve(
         query_for_retrieval,
         tables=list(scope.table_keys),
         force_hybrid_tables=force_hybrid,
@@ -726,7 +726,7 @@ def run_lightweight_pipeline(
     timing["chunk_retrieval"] = time.time() - t0
 
     t0 = time.time()
-    sections = pipe._aggregator.aggregate(chunks, query=query_for_retrieval)
+    sections = pipe.aggregator.aggregate(chunks, query=query_for_retrieval)
     timing["section_aggregation"] = time.time() - t0
 
     # LLM Selector BEFORE context builder (same order as prod pipeline)
@@ -752,7 +752,7 @@ def run_lightweight_pipeline(
         timing["llm_selector"] = time.time() - t0
 
     t0 = time.time()
-    selected_items = pipe._context_builder.build(selected_sections)
+    selected_items = pipe.context_builder.build(selected_sections)
     timing["context_build"] = time.time() - t0
 
     def _publisher_dist(items, attr="publisher"):

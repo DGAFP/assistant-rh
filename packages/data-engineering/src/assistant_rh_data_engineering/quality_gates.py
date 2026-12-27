@@ -190,10 +190,12 @@ def resolve_expected_ids(repo_root: Path, source_name: str, source_config: dict[
         raise ValueError(f"Source {source_name!r} 'expected_ids' configuration is missing 'field'.")
 
     path = repo_root / str(spec["path"])
-    if not path.is_file():
-        raise FileNotFoundError(f"Expected IDs file not found: {path}")
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        raw_text = path.read_text(encoding="utf-8")
+    except (FileNotFoundError, IsADirectoryError) as exc:
+        raise FileNotFoundError(f"Expected IDs file not found: {path}") from exc
+    try:
+        payload = json.loads(raw_text)
     except json.JSONDecodeError as exc:
         raise ValueError(f"Failed to parse JSON from {path}: {exc}") from exc
     if payload is None:

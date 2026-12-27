@@ -21,9 +21,11 @@ def read_json(path: Path) -> dict[str, Any]:
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [json.loads(line) for line in raw.splitlines() if line.strip()]
 
 
 def chunked(items: list[dict[str, Any]], size: int) -> list[list[dict[str, Any]]]:
@@ -84,22 +86,21 @@ def load_artifacts(
             continue
 
         document: dict[str, Any] | None = None
-        if document_path.exists():
-            try:
-                document = read_json(document_path)
-            except read_errors as exc:
-                errors.append(f"{short_id}: document silver illisible ({document_path}): {exc}")
-            else:
-                if document:
-                    documents.append(document)
-                else:
-                    errors.append(f"{short_id}: document silver vide ({document_path})")
-        else:
+        try:
+            document = read_json(document_path)
+        except FileNotFoundError:
             errors.append(f"{short_id}: document silver manquant ({document_path})")
+        except read_errors as exc:
+            errors.append(f"{short_id}: document silver illisible ({document_path}): {exc}")
+        else:
+            if document:
+                documents.append(document)
+            else:
+                errors.append(f"{short_id}: document silver vide ({document_path})")
 
         section_rows: list[dict[str, Any]] = []
         try:
-            section_rows = read_jsonl(sections_path) if sections_path.exists() else []
+            section_rows = read_jsonl(sections_path)
         except read_errors as exc:
             errors.append(f"{short_id}: sections silver illisibles ({sections_path}): {exc}")
         else:
@@ -111,7 +112,7 @@ def load_artifacts(
         chunk_rows: list[dict[str, Any]] = []
         if not skip_chunks:
             try:
-                chunk_rows = read_jsonl(chunks_path) if chunks_path.exists() else []
+                chunk_rows = read_jsonl(chunks_path)
             except read_errors as exc:
                 errors.append(f"{short_id}: chunks gold illisibles ({chunks_path}): {exc}")
             else:

@@ -90,8 +90,11 @@ def capture_judge(labels: list[dict], cache_path: Path) -> list[dict]:
     model = resolve_judge_model(provider)
     provider, base_url, api_key = resolve_judge_endpoint(provider)
     fingerprint = _cache_fingerprint(labels, provider, model, base_url)
-    if cache_path.exists():
+    try:
         cached = json.loads(cache_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        cached = None
+    if cached is not None:
         if isinstance(cached, dict) and cached.get("fingerprint") == fingerprint:
             rows = cached.get("rows", [])
             print(f"using cached judge outputs: {cache_path} ({len(rows)} rows)", file=sys.stderr)

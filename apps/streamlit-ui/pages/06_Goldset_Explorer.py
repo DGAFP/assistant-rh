@@ -159,15 +159,17 @@ def load_goldset_from_csv():
         Path("data/goldsets/goldset_conso.csv"),
     ]
     for path in csv_paths:
-        if path.exists():
+        try:
             df = pd.read_csv(path)
-            if "query" in df.columns:
-                df = df.rename(columns={"query": "question"})
-            if "tags" not in df.columns:
-                df["tags"] = [[] for _ in range(len(df))]
-            if "difficulty" not in df.columns:
-                df["difficulty"] = None
-            return df, str(path)
+        except FileNotFoundError:
+            continue
+        if "query" in df.columns:
+            df = df.rename(columns={"query": "question"})
+        if "tags" not in df.columns:
+            df["tags"] = [[] for _ in range(len(df))]
+        if "difficulty" not in df.columns:
+            df["difficulty"] = None
+        return df, str(path)
     return None, None
 
 
