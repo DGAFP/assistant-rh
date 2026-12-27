@@ -100,7 +100,7 @@ def load_artifacts(
 
         section_rows: list[dict[str, Any]] = []
         try:
-            section_rows = read_jsonl(sections_path) if sections_path.exists() else []
+            section_rows = read_jsonl(sections_path)
         except read_errors as exc:
             errors.append(f"{short_id}: sections silver illisibles ({sections_path}): {exc}")
         else:
@@ -112,7 +112,7 @@ def load_artifacts(
         chunk_rows: list[dict[str, Any]] = []
         if not skip_chunks:
             try:
-                chunk_rows = read_jsonl(chunks_path) if chunks_path.exists() else []
+                chunk_rows = read_jsonl(chunks_path)
             except read_errors as exc:
                 errors.append(f"{short_id}: chunks gold illisibles ({chunks_path}): {exc}")
             else:

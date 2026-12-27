@@ -88,7 +88,7 @@ jobs:
             apps/data-ingestion-cli/src \
             packages/data-engineering/src \
             packages/shared-config/src \
-            --select E,F,I
+            --select E,F,I,S102,PLW0603,B006
 
       - name: Smoke import data engineering packages
         run: |

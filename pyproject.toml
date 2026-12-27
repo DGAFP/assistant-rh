@@ -94,7 +94,8 @@ line-length = 150
 extend-exclude = ["apps/streamlit-ui/archive"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I"]
+# E/F/I + anti-patterns QuantifiedCode : S102 (exec), PLW0603 (global), B006 (default mutable)
+select = ["E", "F", "I", "S102", "PLW0603", "B006"]
 
 [tool.ruff.lint.per-file-ignores]
 # Streamlit pages: E402 (imports not at top), E501 (long CSS/HTML), F841 (unused vars)
