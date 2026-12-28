@@ -17,7 +17,7 @@ jobs:
       API_SYNTHETIC_POSTGRES_DSN: postgresql://assistant_rh_api:assistant_rh_api@127.0.0.1:55433/assistant_rh_api_test?sslmode=disable
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Configure Docker Hub cache
         run: bash .github/scripts/configure-docker-cache.sh
@@ -112,7 +112,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout trusted branch revision
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
