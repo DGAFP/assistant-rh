@@ -1,5 +1,6 @@
 """Assemble chat services from database and provider adapters."""
 
+import math
 from collections.abc import Mapping
 
 import httpx
@@ -29,6 +30,22 @@ from assistant_rh_api.gateways.ids import RunIds
 from assistant_rh_api.gateways.packaged_prompts import PackagedPromptStore
 from assistant_rh_api.gateways.rerank import RerankerGateway
 from assistant_rh_api.gateways.settings import Endpoint, RequestPolicy
+
+DEFAULT_ANALYSIS_TIMEOUT_SECONDS = 8.0
+MAX_ANALYSIS_TIMEOUT_SECONDS = 10.0
+
+
+def _analysis_timeout(environment: Mapping[str, str]) -> float:
+    raw = environment.get("API_ANALYSIS_TIMEOUT_SECONDS", "").strip()
+    if not raw:
+        return DEFAULT_ANALYSIS_TIMEOUT_SECONDS
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("invalid API_ANALYSIS_TIMEOUT_SECONDS") from None
+    if not math.isfinite(value) or not 0 < value <= MAX_ANALYSIS_TIMEOUT_SECONDS:
+        raise ValueError("invalid API_ANALYSIS_TIMEOUT_SECONDS")
+    return value
 
 
 def create_chat_service(
@@ -71,6 +88,8 @@ def create_chat_service(
             )
         raise ValueError("unsupported inference provider")
 
+    analysis_timeout = _analysis_timeout(environment)
+
     def pipeline(config: RAGConfig) -> Pipeline:
         albert_embed = endpoint("albert", environment.get("ALBERT_EMBED_MODEL", "openweight-embeddings"))
         scaleway_embed = endpoint("scaleway", "bge-multilingual-gemma2") if environment.get("SCALEWAY_API_KEY") else None
@@ -79,13 +98,25 @@ def create_chat_service(
         }
         if scaleway_embed is not None:
             embeddings["bge_scaleway"] = EmbeddingGateway(client, scaleway_embed)
-        # One bounded attempt per provider, leaving room for retrieval and generation.
-        analysis_policy = RequestPolicy(timeout=4, total_timeout=4, max_attempts=1)
+        # Keep each analysis stage within analysis_timeout so 2 stages + retrieval + TTFT stay under FIRST_TEXT_SECONDS.
         allow_analysis = environment.get("API_ALLOW_SCALEWAY_ANALYSIS", "").strip().lower() in {"1", "true", "yes"}
         backup = endpoint("scaleway", "gpt-oss-120b") if allow_analysis and scaleway_embed is not None else None
-        intent_llm = ChatGateway(client, endpoint("albert", config.query_processor.intent_model), backup, policy=analysis_policy)
+        single_policy = RequestPolicy(timeout=analysis_timeout, total_timeout=analysis_timeout, max_attempts=1)
+        shared_policy = RequestPolicy(timeout=analysis_timeout / 2, total_timeout=analysis_timeout / 2, max_attempts=1)
+        intent_llm = ChatGateway(
+            client,
+            endpoint("albert", config.query_processor.intent_model),
+            backup,
+            policy=shared_policy if backup is not None else single_policy,
+        )
         selector_primary = endpoint(config.selector.provider.value, config.selector.model)
-        selector_llm = ChatGateway(client, selector_primary, backup if selector_primary.provider == "albert" else None, policy=analysis_policy)
+        selector_backup = backup if selector_primary.provider == "albert" else None
+        selector_llm = ChatGateway(
+            client,
+            selector_primary,
+            selector_backup,
+            policy=shared_policy if selector_backup is not None else single_policy,
+        )
         fallback = (
             endpoint(config.generation.fallback_provider.value, config.generation.fallback_model) if environment.get("SCALEWAY_API_KEY") else None
         )

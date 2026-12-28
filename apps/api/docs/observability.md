@@ -46,7 +46,10 @@ le client, ni la persistance finale. La sonde conserve son délai de 30 s.
 Avant ce changement, analyse et sélection utilisaient chacune les valeurs
 par défaut du chat (120 s par tentative, deux tentatives, 240 s par fournisseur).
 
-Pour chacune de ces deux étapes, une tentative de 4 s maximum par fournisseur.
+Pour chacune de ces deux étapes, le budget par défaut est de 8 s par étape
+(configurable via `API_ANALYSIS_TIMEOUT_SECONDS`, borné à 10 s), partagé
+équitablement entre Albert et Scaleway (4 s + 4 s par défaut) lorsque la
+reprise Scaleway est activée, afin de rester sous les 25 s avant le premier texte.
 La reprise exige la clé Scaleway et `API_ALLOW_SCALEWAY_ANALYSIS=true`, à activer
 uniquement après autorisation de transmettre historique et extraits candidats.
 Dans ce cas, si Albert échoue, la requête est reprise par
