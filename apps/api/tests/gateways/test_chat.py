@@ -623,23 +623,36 @@ async def test_analysis_fallback_requires_explicit_opt_in(enabled):
     async with httpx.AsyncClient() as client:
         service = create_chat_service(None, None, client, env)
         pipeline = service._pipeline_factory(RAGConfig())
+        expected_timeout = 4.0 if enabled else 8.0
         for step in (pipeline._query, pipeline._selector):
             assert [e.provider for e in step._llm._endpoints] == (["albert", "scaleway"] if enabled else ["albert"])
-            assert step._llm._http.policy == RequestPolicy(timeout=10, total_timeout=10, max_attempts=1)
+            assert step._llm._http.policy == RequestPolicy(timeout=expected_timeout, total_timeout=expected_timeout, max_attempts=1)
 
 
 async def test_analysis_timeout_env_override_and_bounds():
     from assistant_rh_api.bootstrap import create_chat_service
     from assistant_rh_api.core.models.rag_configuration import RAGConfig
 
-    env = {"ALBERT_API_KEY": "synthetic", "API_ANALYSIS_TIMEOUT_SECONDS": "12.5"}
+    env = {"ALBERT_API_KEY": "synthetic", "API_ANALYSIS_TIMEOUT_SECONDS": "10"}
     async with httpx.AsyncClient() as client:
         service = create_chat_service(None, None, client, env)
         pipeline = service._pipeline_factory(RAGConfig())
         for step in (pipeline._query, pipeline._selector):
-            assert step._llm._http.policy == RequestPolicy(timeout=12.5, total_timeout=12.5, max_attempts=1)
+            assert step._llm._http.policy == RequestPolicy(timeout=10.0, total_timeout=10.0, max_attempts=1)
 
-    for bad in ("0", "-1", "25", "nan", "inf", "abc"):
+    env_with_backup = {
+        "ALBERT_API_KEY": "synthetic",
+        "SCALEWAY_API_KEY": "synthetic",
+        "API_ALLOW_SCALEWAY_ANALYSIS": "true",
+        "API_ANALYSIS_TIMEOUT_SECONDS": "10",
+    }
+    async with httpx.AsyncClient() as client:
+        service = create_chat_service(None, None, client, env_with_backup)
+        pipeline = service._pipeline_factory(RAGConfig())
+        for step in (pipeline._query, pipeline._selector):
+            assert step._llm._http.policy == RequestPolicy(timeout=5.0, total_timeout=5.0, max_attempts=1)
+
+    for bad in ("0", "-1", "10.5", "20", "nan", "inf", "abc"):
         async with httpx.AsyncClient() as client:
             with pytest.raises(ValueError, match="API_ANALYSIS_TIMEOUT_SECONDS"):
                 create_chat_service(None, None, client, {"ALBERT_API_KEY": "synthetic", "API_ANALYSIS_TIMEOUT_SECONDS": bad})
