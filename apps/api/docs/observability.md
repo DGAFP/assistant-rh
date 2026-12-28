@@ -46,7 +46,8 @@ le client, ni la persistance finale. La sonde conserve son délai de 30 s.
 Avant ce changement, analyse et sélection utilisaient chacune les valeurs
 par défaut du chat (120 s par tentative, deux tentatives, 240 s par fournisseur).
 
-Pour chacune de ces deux étapes, une tentative de 4 s maximum par fournisseur.
+Pour chacune de ces deux étapes, une tentative de 10 s maximum par fournisseur
+(configurable via `API_ANALYSIS_TIMEOUT_SECONDS`, borné à 20 s).
 La reprise exige la clé Scaleway et `API_ALLOW_SCALEWAY_ANALYSIS=true`, à activer
 uniquement après autorisation de transmettre historique et extraits candidats.
 Dans ce cas, si Albert échoue, la requête est reprise par

@@ -625,7 +625,24 @@ async def test_analysis_fallback_requires_explicit_opt_in(enabled):
         pipeline = service._pipeline_factory(RAGConfig())
         for step in (pipeline._query, pipeline._selector):
             assert [e.provider for e in step._llm._endpoints] == (["albert", "scaleway"] if enabled else ["albert"])
-            assert step._llm._http.policy == RequestPolicy(timeout=4, total_timeout=4, max_attempts=1)
+            assert step._llm._http.policy == RequestPolicy(timeout=10, total_timeout=10, max_attempts=1)
+
+
+async def test_analysis_timeout_env_override_and_bounds():
+    from assistant_rh_api.bootstrap import create_chat_service
+    from assistant_rh_api.core.models.rag_configuration import RAGConfig
+
+    env = {"ALBERT_API_KEY": "synthetic", "API_ANALYSIS_TIMEOUT_SECONDS": "12.5"}
+    async with httpx.AsyncClient() as client:
+        service = create_chat_service(None, None, client, env)
+        pipeline = service._pipeline_factory(RAGConfig())
+        for step in (pipeline._query, pipeline._selector):
+            assert step._llm._http.policy == RequestPolicy(timeout=12.5, total_timeout=12.5, max_attempts=1)
+
+    for bad in ("0", "-1", "25", "nan", "inf", "abc"):
+        async with httpx.AsyncClient() as client:
+            with pytest.raises(ValueError, match="API_ANALYSIS_TIMEOUT_SECONDS"):
+                create_chat_service(None, None, client, {"ALBERT_API_KEY": "synthetic", "API_ANALYSIS_TIMEOUT_SECONDS": bad})
 
 
 async def test_stalled_read_finalizer_cannot_delay_fallback_after_close_timeout():
